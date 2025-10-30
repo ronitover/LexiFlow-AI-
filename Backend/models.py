@@ -79,8 +79,8 @@ class ErrorResponse(BaseModel):
 
 # PDF Document Models
 class ContentBlock(BaseModel):
-    """A single content block from PDF (text, image, etc.)"""
-    type: str  # 'text', 'image', 'heading', 'paragraph'
+    """A single content block from PDF (text, image, table, etc.)"""
+    type: str  # 'text', 'image', 'heading', 'paragraph', 'table'
     content: str  # Text content or base64 encoded image
     page_number: int
     position: Dict[str, float]  # x, y, width, height

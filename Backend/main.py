@@ -10,22 +10,34 @@ from contextlib import asynccontextmanager
 from config import settings
 from database import init_database
 from mongodb import MongoDB, init_mongodb
+from async_processor import async_processor
 from routers import auth
 from routers import pdf
+from routers import admin
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan events"""
     # Startup
-    print("🚀 Starting LexiFlow AI Backend...")
+    print("Starting LexiFlow AI Backend...")
     init_database()
     MongoDB.connect()
     init_mongodb()
-    print(f"✅ Running in {settings.ENVIRONMENT} mode")
+    
+    # Start async document processor
+    await async_processor.start_worker()
+    print("Async document processor started")
+    
+    print(f"Running in {settings.ENVIRONMENT} mode")
     yield
     # Shutdown
-    print("👋 Shutting down LexiFlow AI Backend...")
+    print("Shutting down LexiFlow AI Backend...")
+    
+    # Stop async document processor
+    await async_processor.stop_worker()
+    print("Async document processor stopped")
+    
     MongoDB.close()
 
 
@@ -53,6 +65,7 @@ app.add_middleware(
 # Include routers
 app.include_router(auth.router)
 app.include_router(pdf.router)
+app.include_router(admin.router)
 
 
 # Root endpoint

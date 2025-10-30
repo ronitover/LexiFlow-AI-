@@ -4,6 +4,8 @@ import { AnimatePresence } from 'framer-motion';
 import Home from './components/Home';
 import Login from './components/Login';
 import Register from './components/Register';
+import AdminLogin from './components/AdminLogin';
+import AdminDashboard from './components/AdminDashboard';
 import Dashboard from './components/Dashboard';
 import OCRProcessing from './components/OCRProcessing';
 import Reader from './components/Reader';
@@ -18,6 +20,8 @@ function App() {
             <Route path="/" element={<Home />} />
             <Route path="/login" element={<Login />} />
             <Route path="/register" element={<Register />} />
+            <Route path="/admin/login" element={<AdminLogin />} />
+            <Route path="/admin/dashboard" element={<AdminDashboard />} />
             <Route path="/dashboard" element={<Dashboard />} />
             <Route path="/ocr-processing" element={<OCRProcessing />} />
             <Route path="/reader/:id" element={<Reader />} />

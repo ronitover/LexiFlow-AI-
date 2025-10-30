@@ -7,7 +7,7 @@ import {
   Eye,
   Check
 } from 'lucide-react';
-import './OCRProcessing.css';
+// Using Tailwind CSS for styling
 
 const OCRProcessing = () => {
   const navigate = useNavigate();
@@ -96,161 +96,167 @@ const OCRProcessing = () => {
   };
 
   return (
-    <div className="ocr-processing">
-      <div className="ocr-container">
+    <div className="min-h-screen bg-gradient-to-br from-slate-50 to-blue-50">
+      <div className="max-w-4xl mx-auto p-4">
         {/* Header */}
         <motion.div 
-          className="ocr-header"
+          className="bg-white/80 backdrop-blur-sm rounded-2xl shadow-xl border border-white/20 p-6 mb-8"
           initial={{ opacity: 0, y: -20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.5 }}
         >
-          <div className="header-content">
-            <div className="document-info">
-              <FileText className="document-icon" size={24} />
-              <div className="document-details">
-                <h1 className="document-title">{pdfData.title}</h1>
-                <p className="document-meta">{pdfData.pages} pages • {pdfData.size}</p>
+          <div className="flex items-center justify-between">
+            <div className="flex items-center space-x-4">
+              <div className="w-12 h-12 bg-gradient-to-r from-blue-500 to-purple-600 rounded-xl flex items-center justify-center shadow-lg">
+                <FileText className="text-white" size={24} />
+              </div>
+              <div>
+                <h1 className="text-xl font-bold text-slate-900">{pdfData.title}</h1>
+                <p className="text-slate-500 text-sm">{pdfData.pages} pages • {pdfData.size}</p>
               </div>
             </div>
             <button 
-              className="close-button"
+              className="w-10 h-10 bg-slate-100 hover:bg-slate-200 rounded-lg flex items-center justify-center transition-colors"
               onClick={handleCancel}
               aria-label="Close OCR processing"
             >
-              <X size={20} />
+              <X size={20} className="text-slate-600" />
             </button>
           </div>
         </motion.div>
 
-        {/* Main Content - Apple Liquid Glass Style */}
-        <div className="ocr-main">
+        {/* Main Content - Modern Processing Interface */}
+        <div className="flex justify-center">
           <motion.div 
-            className="glass-progress-section"
+            className="w-full max-w-2xl"
             initial={{ opacity: 0, y: 30, scale: 0.95 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
           >
-            {/* Liquid Glass Card */}
-            <div className="glass-card">
+            {/* Glass Card */}
+            <div className="bg-white/70 backdrop-blur-xl rounded-3xl shadow-2xl border border-white/30 p-12 text-center">
               {/* Animated Processing Indicator */}
-              <div className="processing-indicator">
-                <motion.div 
-                  className="liquid-orb"
-                  animate={{ 
-                    scale: isComplete ? [1, 1.1, 1] : [1, 1.05, 1],
-                    opacity: isComplete ? 1 : [0.7, 1, 0.7]
-                  }}
-                  transition={{ 
-                    duration: isComplete ? 0.6 : 2,
-                    repeat: isComplete ? 0 : Infinity,
-                    ease: "easeInOut"
-                  }}
-                />
-                <div className="orb-glow" />
+              <div className="flex justify-center mb-8">
+                <div className="relative">
+                  <motion.div 
+                    className="w-24 h-24 bg-gradient-to-r from-blue-500 via-purple-500 to-pink-500 rounded-full flex items-center justify-center shadow-2xl"
+                    animate={{ 
+                      scale: isComplete ? [1, 1.1, 1] : [1, 1.05, 1],
+                      rotate: isComplete ? 0 : 360
+                    }}
+                    transition={{ 
+                      scale: {
+                        duration: isComplete ? 0.6 : 2,
+                        repeat: isComplete ? 0 : Infinity,
+                        ease: "easeInOut"
+                      },
+                      rotate: {
+                        duration: 3,
+                        repeat: isComplete ? 0 : Infinity,
+                        ease: "linear"
+                      }
+                    }}
+                  >
+                    {isComplete ? (
+                      <Check size={32} className="text-white" strokeWidth={3} />
+                    ) : (
+                      <FileText size={32} className="text-white" />
+                    )}
+                  </motion.div>
+                  {/* Glow effect */}
+                  <div className="absolute inset-0 bg-gradient-to-r from-blue-500 via-purple-500 to-pink-500 rounded-full blur-xl opacity-30 animate-pulse" />
+                </div>
               </div>
 
               {/* Current Step Message */}
               <motion.div 
-                className="step-content"
                 key={currentStep}
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.5, ease: "easeOut" }}
+                className="mb-8"
               >
-                <h2 className="step-title">{currentStepData.message}</h2>
-                <p className="step-subtitle">{currentStepData.subtext}</p>
+                <h2 className="text-2xl font-bold text-slate-900 mb-2">{currentStepData.message}</h2>
+                <p className="text-slate-600">{currentStepData.subtext}</p>
               </motion.div>
 
-              {/* Liquid Progress Bar */}
-              <div className="liquid-progress-container">
-                <div className="progress-track">
+              {/* Progress Bar */}
+              <div className="mb-8">
+                <div className="relative w-full h-3 bg-slate-200 rounded-full overflow-hidden">
                   <motion.div 
-                    className="liquid-progress-fill"
+                    className="absolute top-0 left-0 h-full bg-gradient-to-r from-blue-500 via-purple-500 to-pink-500 rounded-full"
                     initial={{ width: 0 }}
                     animate={{ width: `${progress}%` }}
                     transition={{ duration: 0.4, ease: [0.25, 0.46, 0.45, 0.94] }}
                   />
-                  <div className="progress-shimmer" />
+                  {/* Shimmer effect */}
+                  <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/30 to-transparent animate-pulse" />
                 </div>
-                <div className="progress-labels">
-                  <span className="progress-text">Processing</span>
-                  <span className="progress-percentage">{Math.round(progress)}%</span>
+                <div className="flex justify-between mt-3 text-sm">
+                  <span className="text-slate-600 font-medium">Processing</span>
+                  <span className="text-slate-900 font-bold">{Math.round(progress)}%</span>
                 </div>
               </div>
 
-              {/* Minimalist Step Indicators */}
-              <div className="step-indicators">
+              {/* Step Indicators - Clean minimal design */}
+              <div className="flex justify-center space-x-2 mb-8">
                 {processingSteps.map((step, index) => (
                   <motion.div
                     key={index}
-                    className={`step-indicator ${index <= currentStep ? 'active' : ''} ${index < currentStep ? 'completed' : ''}`}
-                    initial={{ opacity: 0, scale: 0.8 }}
+                    className={`w-2 h-2 rounded-full transition-all duration-500 ${
+                      index <= currentStep 
+                        ? index < currentStep 
+                          ? 'bg-green-500' 
+                          : 'bg-blue-500 animate-pulse'
+                        : 'bg-slate-300'
+                    }`}
+                    initial={{ opacity: 0, scale: 0.5 }}
                     animate={{ opacity: 1, scale: 1 }}
-                    transition={{ delay: index * 0.05, duration: 0.3 }}
-                  >
-                    {index < currentStep && (
-                      <motion.div
-                        initial={{ scale: 0, opacity: 0 }}
-                        animate={{ scale: 1, opacity: 1 }}
-                        transition={{ duration: 0.3, delay: 0.1 }}
-                      >
-                        <Check size={8} strokeWidth={4} />
-                      </motion.div>
-                    )}
-                  </motion.div>
+                    transition={{ delay: index * 0.1, duration: 0.4 }}
+                  />
                 ))}
               </div>
 
               {/* Completion State */}
               {isComplete && (
                 <motion.div 
-                  className="completion-state"
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.6, ease: "easeOut" }}
+                  className="text-center"
                 >
-                  <motion.div 
-                    className="completion-icon"
-                    initial={{ scale: 0, rotate: -90 }}
-                    animate={{ scale: 1, rotate: 0 }}
-                    transition={{ 
-                      duration: 0.6, 
-                      ease: [0.175, 0.885, 0.32, 1.275],
-                      delay: 0.1
-                    }}
-                  >
-                    <Check size={24} strokeWidth={3} />
-                  </motion.div>
-                  <p className="completion-text">Opening enhanced document</p>
+                  <div className="inline-flex items-center space-x-2 px-4 py-2 bg-green-100 text-green-800 rounded-full font-medium">
+                    <Check size={16} />
+                    <span>Opening enhanced document</span>
+                  </div>
                 </motion.div>
               )}
             </div>
           </motion.div>
         </div>
 
-        {/* Simple Actions */}
+        {/* Action Buttons */}
         {!isComplete && (
           <motion.div 
-            className="ocr-actions"
+            className="flex justify-center space-x-4 mt-8"
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.5, delay: 0.3 }}
           >
             <button 
-              className="action-button outline"
+              className="inline-flex items-center space-x-2 px-6 py-3 bg-white/80 backdrop-blur-sm text-slate-700 rounded-xl font-medium border border-slate-300 hover:bg-white hover:shadow-lg transition-all duration-200"
               onClick={handleContinueOriginal}
             >
               <Eye size={16} />
-              Skip & View Original
+              <span>Skip & View Original</span>
             </button>
             
             <button 
-              className="action-button danger"
+              className="inline-flex items-center space-x-2 px-6 py-3 bg-red-500 hover:bg-red-600 text-white rounded-xl font-medium shadow-lg hover:shadow-xl transition-all duration-200"
               onClick={handleCancel}
             >
               <X size={16} />
-              Cancel
+              <span>Cancel</span>
             </button>
           </motion.div>
         )}

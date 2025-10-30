@@ -22,7 +22,14 @@ import {
   ChevronLeft,
   ChevronRight,
   MessageCircle,
-  X
+  X,
+  Eye,
+  Target,
+  Zap,
+  Settings,
+  RotateCcw,
+  Play as PlayIcon,
+  Pause as PauseIcon
 } from 'lucide-react';
 import PDFChatbot from './PDFChatbot';
 import { pdfAPI } from '../services/api';
@@ -50,6 +57,7 @@ const Reader = () => {
   const [leftSidebarOpen, setLeftSidebarOpen] = useState(false);
   const [rightDrawerOpen, setRightDrawerOpen] = useState(false);
   const [activeLeftTab, setActiveLeftTab] = useState('search');
+  const [floatingSearchOpen, setFloatingSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [currentSearchIndex, setCurrentSearchIndex] = useState(0);
@@ -58,6 +66,10 @@ const Reader = () => {
   const [backgroundTheme, setBackgroundTheme] = useState('default'); // default, beige, sepia, dark-blue, mint
   const [fontFamily, setFontFamily] = useState('default'); // default, dyslexic, serif, mono
   const [focusMode, setFocusMode] = useState(false);
+  const [focusHighlightType, setFocusHighlightType] = useState('line'); // line, paragraph, sentence
+  const [focusProgress, setFocusProgress] = useState(0);
+  const [autoScroll, setAutoScroll] = useState(false);
+  const [readingSpeed, setReadingSpeed] = useState(200); // words per minute
   const [fontSize, setFontSize] = useState(16);
   const [theme, setTheme] = useState('light');
   const [showThemeMenu, setShowThemeMenu] = useState(false);
@@ -65,6 +77,16 @@ const Reader = () => {
   const [chatbotOpen, setChatbotOpen] = useState(false);
   const [documentData, setDocumentData] = useState(null);
   const [loadingDocument, setLoadingDocument] = useState(true);
+  const [ttsWordIndex, setTtsWordIndex] = useState(null);
+  const [ttsParagraphIndex, setTtsParagraphIndex] = useState(null);
+  const [ttsSupported, setTtsSupported] = useState(true);
+  const [ttsCurrentUtterance, setTtsCurrentUtterance] = useState(null);
+  const [ttsTotalWords, setTtsTotalWords] = useState(0);
+  const [ttsCurrentBlockIndex, setTtsCurrentBlockIndex] = useState(0);
+  const [selectedWord, setSelectedWord] = useState(null);
+  const [wordSynonyms, setWordSynonyms] = useState(null);
+  const [synonymPopupPosition, setSynonymPopupPosition] = useState({ x: 0, y: 0 });
+  const [loadingSynonyms, setLoadingSynonyms] = useState(false);
 
   // Fetch document data from backend
   useEffect(() => {
@@ -76,7 +98,7 @@ const Reader = () => {
         setDocumentData(data);
       } catch (error) {
         console.error('Failed to load document:', error);
-        // If fails, will show mock data
+        // If fails, will show empty state
       } finally {
         setLoadingDocument(false);
       }
@@ -89,47 +111,72 @@ const Reader = () => {
     }
   }, [id]);
 
-  // Get PDF content from real data or fallback to mock
+  // Get PDF content from real data
   const pdfContent = useMemo(() => {
     if (documentData && documentData.pages) {
       return documentData.pages;
     }
     
-    // Fallback to mock data
-    const pages = [];
-    for (let i = 1; i <= pdfData.pages; i++) {
-      const hasOcr = ocrComplete || Math.random() > 0.3;
-      pages.push({
-        page_number: i,
-        content_blocks: hasOcr ? [
-          {
-            type: 'paragraph',
-            content: `This is paragraph 1 from page ${i}. Lorem ipsum dolor sit amet, consectetur adipiscing elit.`,
-            page_number: i,
-            position: { x: 50, y: 100, width: 500, height: 50 },
-            order: 0,
-            is_editable: true
-          },
-          {
-            type: 'paragraph',
-            content: `This is paragraph 2 from page ${i}. Ut enim ad minim veniam, quis nostrud exercitation.`,
-            page_number: i,
-            position: { x: 50, y: 160, width: 500, height: 50 },
-            order: 1,
-            is_editable: true
-          }
-        ] : [],
-        original_image: null,
-        has_ocr: hasOcr,
-        ocr_confidence: hasOcr ? 0.95 : null
-      });
-    }
-    return pages;
-  }, [documentData, pdfData.pages, ocrComplete]);
+    // Return empty array if no real data available
+    // This ensures the app doesn't show fake content
+    return [];
+  }, [documentData]);
 
   // Search functionality
+  // Helper function to count words consistently
+  const countWords = useCallback((text) => {
+    if (!text || typeof text !== 'string') return 0;
+    // Remove HTML tags and normalize whitespace, then count words
+    const cleanText = text.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+    return cleanText.split(/\s+/).filter(w => w.length > 0).length;
+  }, []);
+
+  // Helper function to add word-level spans for TTS highlighting
+  const addTTSWordSpans = useCallback((htmlText, blockIndex) => {
+    if (!htmlText || typeof htmlText !== 'string') return htmlText;
+    
+    // Check if this block is being read
+    const isBeingRead = ttsParagraphIndex === blockIndex && ttsPlaying;
+    
+    
+    if (!isBeingRead) {
+      // For non-TTS blocks, return HTML as-is to preserve search highlights
+      return htmlText;
+    }
+    
+    // This block is being read - wrap words with spans
+    // First, extract text content and preserve HTML structure
+    let wordCount = 0;
+    let result = htmlText;
+    
+    // Process text nodes only, avoiding HTML tags
+    result = result.replace(/>([^<]+)</g, (match, textContent) => {
+      // Process only the text content between tags
+      const processedText = textContent.replace(/([^\s]+)(\s*)/g, (wordMatch, word, space) => {
+        const currentWordIndex = wordCount++;
+        const isCurrentWord = currentWordIndex === ttsWordIndex;
+        const className = isCurrentWord ? 'tts-word-highlight' : 'tts-word';
+        return `<span class="${className}" data-word-index="${currentWordIndex}">${word}</span>${space}`;
+      });
+      return `>${processedText}<`;
+    });
+    
+    // Also handle text at the beginning or end of the string
+    result = result.replace(/^([^<]+)/, (match, textContent) => {
+      const processedText = textContent.replace(/([^\s]+)(\s*)/g, (wordMatch, word, space) => {
+        const currentWordIndex = wordCount++;
+        const isCurrentWord = currentWordIndex === ttsWordIndex;
+        const className = isCurrentWord ? 'tts-word-highlight' : 'tts-word';
+        return `<span class="${className}" data-word-index="${currentWordIndex}">${word}</span>${space}`;
+      });
+      return processedText;
+    });
+    
+    return result;
+  }, [ttsParagraphIndex, ttsWordIndex, ttsPlaying]);
+
   const performSearch = useCallback(() => {
-    if (!searchQuery.trim() || !documentData?.pages) {
+    if (!searchQuery.trim() || !pdfContent?.length) {
       setSearchResults([]);
       return;
     }
@@ -137,10 +184,18 @@ const Reader = () => {
     const results = [];
     const query = searchQuery.toLowerCase();
 
-    documentData.pages.forEach(page => {
+    pdfContent.forEach(page => {
       page.content_blocks?.forEach(block => {
-        if (block.type === 'paragraph' || block.type === 'text' || block.type === 'heading') {
-          const content = block.content.toLowerCase();
+        if (block.type === 'paragraph' || block.type === 'text' || block.type === 'heading' || block.type === 'table') {
+          let searchContent = block.content;
+          
+          // For tables, extract text content from HTML
+          if (block.type === 'table') {
+            // Remove HTML tags for searching
+            searchContent = block.content.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+          }
+          
+          const content = searchContent.toLowerCase();
           let index = content.indexOf(query);
           
           while (index !== -1) {
@@ -150,7 +205,8 @@ const Reader = () => {
               matchIndex: index,
               matchLength: searchQuery.length,
               fullContent: block.content,
-              context: block.content.substring(Math.max(0, index - 40), Math.min(block.content.length, index + query.length + 40))
+              context: searchContent.substring(Math.max(0, index - 40), Math.min(searchContent.length, index + query.length + 40)),
+              blockType: block.type
             });
             index = content.indexOf(query, index + 1);
           }
@@ -165,7 +221,26 @@ const Reader = () => {
     if (results.length > 0) {
       setCurrentPage(results[0].pageNumber);
     }
-  }, [searchQuery, documentData]);
+  }, [searchQuery, pdfContent]);
+
+  // Auto-trigger search when query changes
+  useEffect(() => {
+    if (searchQuery.trim()) {
+      performSearch();
+    } else {
+      setSearchResults([]);
+      setCurrentSearchIndex(0);
+    }
+  }, [searchQuery, performSearch]);
+
+  // Clear highlights when floating search is closed
+  useEffect(() => {
+    if (!floatingSearchOpen && !searchQuery.trim()) {
+      // Clear search results and highlights when search is closed
+      setSearchResults([]);
+      setCurrentSearchIndex(0);
+    }
+  }, [floatingSearchOpen, searchQuery]);
 
   // Helper function to highlight search text in content
   const highlightSearchText = useCallback((text, blockOrder, pageNumber) => {
@@ -191,6 +266,7 @@ const Reader = () => {
                              searchResults[currentSearchIndex]?.blockOrder === blockOrder &&
                              searchResults[currentSearchIndex]?.matchIndex === match.matchIndex;
       
+      
       const before = highlightedText.substring(0, match.matchIndex);
       const matchText = highlightedText.substring(match.matchIndex, match.matchIndex + match.matchLength);
       const after = highlightedText.substring(match.matchIndex + match.matchLength);
@@ -208,6 +284,18 @@ const Reader = () => {
       const nextIndex = (currentSearchIndex + 1) % searchResults.length;
       setCurrentSearchIndex(nextIndex);
       setCurrentPage(searchResults[nextIndex].pageNumber);
+      
+      // Scroll to the highlighted result after page change
+      setTimeout(() => {
+        const currentHighlight = document.querySelector('.highlight-current');
+        if (currentHighlight) {
+          currentHighlight.scrollIntoView({ 
+            behavior: 'smooth', 
+            block: 'center',
+            inline: 'nearest'
+          });
+        }
+      }, 300);
     }
   }, [searchResults, currentSearchIndex]);
 
@@ -216,6 +304,18 @@ const Reader = () => {
       const prevIndex = currentSearchIndex === 0 ? searchResults.length - 1 : currentSearchIndex - 1;
       setCurrentSearchIndex(prevIndex);
       setCurrentPage(searchResults[prevIndex].pageNumber);
+      
+      // Scroll to the highlighted result after page change
+      setTimeout(() => {
+        const currentHighlight = document.querySelector('.highlight-current');
+        if (currentHighlight) {
+          currentHighlight.scrollIntoView({ 
+            behavior: 'smooth', 
+            block: 'center',
+            inline: 'nearest'
+          });
+        }
+      }, 300);
     }
   }, [searchResults, currentSearchIndex]);
 
@@ -234,6 +334,51 @@ const Reader = () => {
       }, 300); // Small delay to allow page change animation
     }
   }, [currentSearchIndex, searchResults, currentPage]);
+
+  // Auto-scroll functionality for focus mode
+  useEffect(() => {
+    let interval;
+    if (autoScroll && focusMode) {
+      const scrollInterval = focusHighlightType === 'line' ? 3000 : 
+                           focusHighlightType === 'sentence' ? 5000 : 8000;
+      
+      interval = setInterval(() => {
+        setFocusProgress(prev => {
+          const newProgress = prev + 0.05;
+          if (newProgress >= 1) {
+            // Move to next page or stop
+            if (currentPage < pdfData.pages) {
+              setCurrentPage(currentPage + 1);
+              return 0;
+            } else {
+              setAutoScroll(false);
+              return 1;
+            }
+          }
+          return newProgress;
+        });
+        
+        // Also scroll the content to keep the focused content in view
+        const focusedElements = document.querySelectorAll('.focus-active');
+        if (focusedElements.length > 0) {
+          focusedElements[0].scrollIntoView({ 
+            behavior: 'smooth', 
+            block: 'center',
+            inline: 'nearest'
+          });
+        }
+      }, scrollInterval / 20); // Smooth progress updates
+    }
+    
+    return () => {
+      if (interval) clearInterval(interval);
+    };
+  }, [autoScroll, focusMode, readingSpeed, focusHighlightType, currentPage, pdfData.pages]);
+
+  // Reset focus progress when page changes
+  useEffect(() => {
+    setFocusProgress(0);
+  }, [currentPage]);
 
   // Keyboard navigation
   useEffect(() => {
@@ -255,17 +400,38 @@ const Reader = () => {
           break;
         case '/':
           e.preventDefault();
-          setShowSearchPopup(true);
+          setFloatingSearchOpen(true);
           setTimeout(() => {
-            const searchInput = document.querySelector('.search-popup-input');
+            const searchInput = document.querySelector('.floating-search-input');
             if (searchInput) searchInput.focus();
           }, 100);
           break;
+        case 'ArrowUp':
+          if (floatingSearchOpen && searchResults.length > 0) {
+            e.preventDefault();
+            goToPrevResult();
+          }
+          break;
+        case 'ArrowDown':
+          if (floatingSearchOpen && searchResults.length > 0) {
+            e.preventDefault();
+            goToNextResult();
+          }
+          break;
         case 'Escape':
           e.preventDefault();
-          setShowSearchPopup(false);
-          setLeftSidebarOpen(false);
-          setRightDrawerOpen(false);
+          if (e.ctrlKey || e.metaKey) {
+            // Ctrl+Escape or Cmd+Escape: Clear highlights
+            setSearchResults([]);
+            setCurrentSearchIndex(0);
+            setSearchQuery('');
+          } else {
+            // Regular Escape: Close search
+            setFloatingSearchOpen(false);
+            setShowSearchPopup(false);
+            setLeftSidebarOpen(false);
+            setRightDrawerOpen(false);
+          }
           break;
         default:
           break;
@@ -300,41 +466,515 @@ const Reader = () => {
     setFontSize(prev => Math.max(12, prev - 2));
   }, []);
 
+  // Fetch synonyms for a word using Free Dictionary API
+  const fetchSynonyms = useCallback(async (word) => {
+    if (!word || word.trim() === '') return;
+    
+    setLoadingSynonyms(true);
+    try {
+      // Use Free Dictionary API (free, no API key required)
+      const response = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word.toLowerCase())}`);
+      
+      if (response.ok) {
+        const data = await response.json();
+        if (data && data.length > 0) {
+          const entry = data[0];
+          
+          // Extract synonyms from meanings
+          const synonyms = [];
+          if (entry.meanings) {
+            entry.meanings.forEach(meaning => {
+              if (meaning.synonyms && meaning.synonyms.length > 0) {
+                synonyms.push(...meaning.synonyms);
+              }
+            });
+          }
+          
+          // Remove duplicates
+          const uniqueSynonyms = [...new Set(synonyms)];
+          
+          setWordSynonyms({
+            word: word,
+            definition: entry.meanings?.[0]?.definitions?.[0]?.definition || 'No definition available',
+            synonyms: uniqueSynonyms.slice(0, 8), // Limit to 8 synonyms
+            phonetic: entry.phonetic || ''
+          });
+        } else {
+          setWordSynonyms({
+            word: word,
+            definition: 'No definition found',
+            synonyms: [],
+            phonetic: ''
+          });
+        }
+      } else {
+        setWordSynonyms({
+          word: word,
+          definition: 'Word not found in dictionary',
+          synonyms: [],
+          phonetic: ''
+        });
+      }
+    } catch (error) {
+      console.error('Error fetching synonyms:', error);
+      setWordSynonyms({
+        word: word,
+        definition: 'Error fetching definition',
+        synonyms: [],
+        phonetic: ''
+      });
+    } finally {
+      setLoadingSynonyms(false);
+    }
+  }, []);
+
+  // Handle word double-click to show synonyms
+  useEffect(() => {
+    const handleDoubleClick = (e) => {
+      const selection = window.getSelection();
+      const selectedText = selection.toString().trim();
+      
+      if (selectedText && selectedText.split(/\s+/).length === 1) {
+        // Single word selected
+        const range = selection.getRangeAt(0);
+        const rect = range.getBoundingClientRect();
+        
+        setSynonymPopupPosition({
+          x: rect.left + rect.width / 2,
+          y: rect.top - 10
+        });
+        
+        setSelectedWord(selectedText);
+        fetchSynonyms(selectedText);
+      } else if (selectedText) {
+        // Multiple words selected - clear
+        setSelectedWord(null);
+        setWordSynonyms(null);
+      }
+    };
+    
+    document.addEventListener('dblclick', handleDoubleClick);
+    
+    return () => {
+      document.removeEventListener('dblclick', handleDoubleClick);
+    };
+  }, [fetchSynonyms]);
+
   const currentPageData = pdfContent[currentPage - 1];
   const hasContent = currentPageData?.content_blocks && currentPageData.content_blocks.length > 0;
   const canShowReflow = viewMode === 'reflow' && hasContent;
   const needsOcr = viewMode === 'reflow' && !hasContent;
 
-  // TTS Functionality
+  // TTS Functionality with word-by-word highlighting
   const handleTTSToggle = useCallback(() => {
+    // Check browser support
+    if (!('speechSynthesis' in window)) {
+      console.error('Text-to-speech is not supported in this browser');
+      setTtsSupported(false);
+      return;
+    }
+
     if (ttsPlaying) {
       // Stop speech
       window.speechSynthesis.cancel();
       setTtsPlaying(false);
+      setTtsWordIndex(null);
+      setTtsParagraphIndex(null);
     } else {
       // Start speech
       if (currentPageData?.content_blocks) {
         const textBlocks = currentPageData.content_blocks
-          .filter(block => block.type === 'paragraph' || block.type === 'text' || block.type === 'heading')
+          .filter(block => block.type === 'paragraph' || block.type === 'text' || block.type === 'heading' || block.type === 'table')
           .sort((a, b) => a.order - b.order);
         
-        const fullText = textBlocks.map(block => block.content).join('. ');
+        // Process text blocks consistently
+        const processedBlocks = textBlocks.map(block => {
+          let cleanText = block.content;
+          if (block.type === 'table') {
+            // Convert table HTML to readable text
+            cleanText = block.content
+              .replace(/<table>/g, 'Table: ')
+              .replace(/<\/table>/g, '. End of table.')
+              .replace(/<tr>/g, 'Row: ')
+              .replace(/<\/tr>/g, '. ')
+              .replace(/<th>/g, 'Header: ')
+              .replace(/<\/th>/g, '. ')
+              .replace(/<td>/g, '')
+              .replace(/<\/td>/g, '. ')
+              .replace(/\s+/g, ' ')
+              .trim();
+          } else {
+            // Remove HTML tags from other content types
+            cleanText = block.content.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+          }
+          return {
+            ...block,
+            cleanText,
+            wordCount: countWords(cleanText)
+          };
+        });
+        
+        const fullText = processedBlocks.map(block => block.cleanText).join('. ');
+        
+        // Calculate word offsets for each block
+        const blockWordOffsets = [0];
+        for (let i = 0; i < processedBlocks.length; i++) {
+          blockWordOffsets.push(blockWordOffsets[i] + processedBlocks[i].wordCount);
+        }
         
         const utterance = new SpeechSynthesisUtterance(fullText);
         utterance.rate = 0.9;
         utterance.pitch = 1;
         utterance.volume = 1;
         
+        // Add error handling
+        utterance.onerror = (event) => {
+          console.error('TTS Error:', event.error);
+          setTtsPlaying(false);
+          setTtsWordIndex(null);
+          setTtsParagraphIndex(null);
+        };
+        
+        // Check if onboundary is supported
+        let boundarySupported = false;
+        
+        utterance.onboundary = (event) => {
+          boundarySupported = true;
+          if (event.name === 'word') {
+            // Get the text before the boundary
+            const beforeBoundary = fullText.substring(0, event.charIndex);
+            
+            // Count words using the same logic as countWords function
+            const words = beforeBoundary.replace(/\s+/g, ' ').trim().split(/\s+/).filter(w => w.length > 0);
+            const globalWordIndex = words.length - 1;
+            
+            // Find which block this word is in
+            let paraIndex = 0;
+            for (let i = 0; i < blockWordOffsets.length - 1; i++) {
+              if (globalWordIndex < blockWordOffsets[i + 1]) {
+                paraIndex = i;
+                break;
+              }
+            }
+            
+            // Calculate word index within the current block
+            const localWordIndex = globalWordIndex - blockWordOffsets[paraIndex];
+            
+            
+            setTtsParagraphIndex(processedBlocks[paraIndex]?.order || paraIndex);
+            setTtsWordIndex(localWordIndex);
+            
+            // Scroll the highlighted word into view after a short delay
+            setTimeout(() => {
+              const highlightedElements = document.querySelectorAll('.tts-word-highlight');
+              if (highlightedElements.length > 0) {
+                highlightedElements[0].scrollIntoView({ 
+                  behavior: 'smooth', 
+                  block: 'center',
+                  inline: 'nearest'
+                });
+              }
+            }, 50);
+          }
+        };
+        
+        utterance.onstart = () => {
+          setTtsPlaying(true);
+          
+          // If onboundary is not supported, show a warning
+          setTimeout(() => {
+            if (!boundarySupported) {
+              console.warn('Word highlighting not supported in this browser');
+              // Set a general highlighting state
+              setTtsParagraphIndex(0);
+              setTtsWordIndex(0);
+            }
+          }, 100);
+        };
+        
         utterance.onend = () => {
+          setTtsPlaying(false);
+          setTtsWordIndex(null);
+          setTtsParagraphIndex(null);
+        };
+        
+        // Start with the first block
+        const firstBlock = processedBlocks[0];
+        setTtsCurrentBlockIndex(0);
+        setTtsParagraphIndex(firstBlock.order);
+        setTtsWordIndex(0);
+        
+        const firstUtterance = new SpeechSynthesisUtterance(firstBlock.cleanText);
+        firstUtterance.rate = 0.9;
+        firstUtterance.pitch = 1;
+        firstUtterance.volume = 1;
+        
+        firstUtterance.onboundary = (event) => {
+          if (event.name === 'word') {
+            const beforeBoundary = firstBlock.cleanText.substring(0, event.charIndex);
+            const words = beforeBoundary.replace(/\s+/g, ' ').trim().split(/\s+/).filter(w => w.length > 0);
+            setTtsWordIndex(words.length - 1);
+          }
+        };
+        
+        firstUtterance.onend = () => {
+          // Auto-advance to next block or stop
+          if (processedBlocks.length > 1) {
+            // Move to next block and continue
+            const nextBlockIndex = 1;
+            setTtsCurrentBlockIndex(nextBlockIndex);
+            setTtsParagraphIndex(processedBlocks[nextBlockIndex].order);
+            setTtsWordIndex(0);
+            
+            // Start reading the next block
+            setTimeout(() => {
+              const nextBlock = processedBlocks[nextBlockIndex];
+              const nextUtterance = new SpeechSynthesisUtterance(nextBlock.cleanText);
+              nextUtterance.rate = 0.9;
+              nextUtterance.pitch = 1;
+              nextUtterance.volume = 1;
+              
+              nextUtterance.onboundary = (event) => {
+                if (event.name === 'word') {
+                  const beforeBoundary = nextBlock.cleanText.substring(0, event.charIndex);
+                  const words = beforeBoundary.replace(/\s+/g, ' ').trim().split(/\s+/).filter(w => w.length > 0);
+                  setTtsWordIndex(words.length - 1);
+                }
+              };
+              
+              nextUtterance.onend = () => {
+                setTtsPlaying(false);
+                setTtsWordIndex(null);
+                setTtsParagraphIndex(null);
+                setTtsCurrentBlockIndex(0);
+              };
+              
+              nextUtterance.onerror = (event) => {
+                console.error('TTS Error:', event.error);
+                setTtsPlaying(false);
+              };
+              
+              window.speechSynthesis.speak(nextUtterance);
+            }, 100);
+          } else {
+            setTtsPlaying(false);
+            setTtsWordIndex(null);
+            setTtsParagraphIndex(null);
+            setTtsCurrentBlockIndex(0);
+          }
+        };
+        
+        firstUtterance.onerror = (event) => {
+          console.error('TTS Error:', event.error);
+          setTtsPlaying(false);
+        };
+        
+        window.speechSynthesis.speak(firstUtterance);
+      }
+    }
+  }, [ttsPlaying, currentPageData, countWords]);
+
+  // TTS Skip Forward - Skip to next paragraph
+  const handleTTSSkipForward = useCallback(() => {
+    if (!ttsPlaying || !currentPageData?.content_blocks) return;
+    
+    const textBlocks = currentPageData.content_blocks
+      .filter(block => block.type === 'paragraph' || block.type === 'text' || block.type === 'heading' || block.type === 'table')
+      .sort((a, b) => a.order - b.order);
+    
+    if (ttsCurrentBlockIndex < textBlocks.length - 1) {
+      // Skip to next block
+      const nextBlockIndex = ttsCurrentBlockIndex + 1;
+      setTtsCurrentBlockIndex(nextBlockIndex);
+      setTtsParagraphIndex(textBlocks[nextBlockIndex].order);
+      setTtsWordIndex(0);
+      
+      // Cancel current speech and start next block
+      window.speechSynthesis.cancel();
+      
+      // Start reading the next block
+      setTimeout(() => {
+        const nextBlock = textBlocks[nextBlockIndex];
+        const utterance = new SpeechSynthesisUtterance(nextBlock.content);
+        utterance.rate = 0.9;
+        utterance.pitch = 1;
+        utterance.volume = 1;
+        
+        utterance.onboundary = (event) => {
+          if (event.name === 'word') {
+            const beforeBoundary = nextBlock.content.substring(0, event.charIndex);
+            const words = beforeBoundary.replace(/\s+/g, ' ').trim().split(/\s+/).filter(w => w.length > 0);
+            setTtsWordIndex(words.length - 1);
+          }
+        };
+        
+        utterance.onend = () => {
+          // Auto-advance to next block or stop
+          if (nextBlockIndex < textBlocks.length - 1) {
+            // Move to next block
+            const nextNextBlockIndex = nextBlockIndex + 1;
+            setTtsCurrentBlockIndex(nextNextBlockIndex);
+            setTtsParagraphIndex(textBlocks[nextNextBlockIndex].order);
+            setTtsWordIndex(0);
+            
+            // Start reading the next block
+            setTimeout(() => {
+              const nextNextBlock = textBlocks[nextNextBlockIndex];
+              const nextNextUtterance = new SpeechSynthesisUtterance(nextNextBlock.content);
+              nextNextUtterance.rate = 0.9;
+              nextNextUtterance.pitch = 1;
+              nextNextUtterance.volume = 1;
+              
+              nextNextUtterance.onboundary = (event) => {
+                if (event.name === 'word') {
+                  const beforeBoundary = nextNextBlock.content.substring(0, event.charIndex);
+                  const words = beforeBoundary.replace(/\s+/g, ' ').trim().split(/\s+/).filter(w => w.length > 0);
+                  setTtsWordIndex(words.length - 1);
+                }
+              };
+              
+              nextNextUtterance.onend = () => {
+                setTtsPlaying(false);
+                setTtsWordIndex(null);
+                setTtsParagraphIndex(null);
+                setTtsCurrentBlockIndex(0);
+              };
+              
+              nextNextUtterance.onerror = (event) => {
+                console.error('TTS Error:', event.error);
+                setTtsPlaying(false);
+              };
+              
+              window.speechSynthesis.speak(nextNextUtterance);
+            }, 100);
+          } else {
+            setTtsPlaying(false);
+            setTtsWordIndex(null);
+            setTtsParagraphIndex(null);
+            setTtsCurrentBlockIndex(0);
+          }
+        };
+        
+        utterance.onerror = (event) => {
+          console.error('TTS Error:', event.error);
           setTtsPlaying(false);
         };
         
         window.speechSynthesis.speak(utterance);
-        setTtsPlaying(true);
+      }, 100);
+    } else {
+      // If at last block, go to next page
+      if (currentPage < pdfData.pages) {
+        setCurrentPage(currentPage + 1);
+        setTtsParagraphIndex(null);
+        setTtsWordIndex(null);
+        setTtsCurrentBlockIndex(0);
+        
+        window.speechSynthesis.cancel();
+        setTimeout(() => {
+          handleTTSToggle();
+        }, 100);
       }
     }
-  }, [ttsPlaying, currentPageData]);
+  }, [ttsPlaying, ttsCurrentBlockIndex, currentPageData, currentPage, pdfData.pages, handleTTSToggle]);
 
+  // TTS Skip Backward - Skip to previous paragraph
+  const handleTTSSkipBackward = useCallback(() => {
+    if (!ttsPlaying || !currentPageData?.content_blocks) return;
+    
+    const textBlocks = currentPageData.content_blocks
+      .filter(block => block.type === 'paragraph' || block.type === 'text' || block.type === 'heading' || block.type === 'table')
+      .sort((a, b) => a.order - b.order);
+    
+    if (ttsCurrentBlockIndex > 0) {
+      // Skip to previous block
+      const prevBlockIndex = ttsCurrentBlockIndex - 1;
+      setTtsCurrentBlockIndex(prevBlockIndex);
+      setTtsParagraphIndex(textBlocks[prevBlockIndex].order);
+      setTtsWordIndex(0);
+      
+      // Cancel current speech and start previous block
+      window.speechSynthesis.cancel();
+      
+      // Start reading the previous block
+      setTimeout(() => {
+        const prevBlock = textBlocks[prevBlockIndex];
+        const utterance = new SpeechSynthesisUtterance(prevBlock.content);
+        utterance.rate = 0.9;
+        utterance.pitch = 1;
+        utterance.volume = 1;
+        
+        utterance.onboundary = (event) => {
+          if (event.name === 'word') {
+            const beforeBoundary = prevBlock.content.substring(0, event.charIndex);
+            const words = beforeBoundary.replace(/\s+/g, ' ').trim().split(/\s+/).filter(w => w.length > 0);
+            setTtsWordIndex(words.length - 1);
+          }
+        };
+        
+        utterance.onend = () => {
+          // Stop after reading the previous block
+          setTtsPlaying(false);
+          setTtsWordIndex(null);
+          setTtsParagraphIndex(null);
+          setTtsCurrentBlockIndex(0);
+        };
+        
+        utterance.onerror = (event) => {
+          console.error('TTS Error:', event.error);
+          setTtsPlaying(false);
+        };
+        
+        window.speechSynthesis.speak(utterance);
+      }, 100);
+    } else {
+      // If at first block, go to previous page
+      if (currentPage > 1) {
+        setCurrentPage(currentPage - 1);
+        setTtsParagraphIndex(null);
+        setTtsWordIndex(null);
+        setTtsCurrentBlockIndex(0);
+        
+        window.speechSynthesis.cancel();
+        setTimeout(() => {
+          handleTTSToggle();
+        }, 100);
+      }
+    }
+  }, [ttsPlaying, ttsCurrentBlockIndex, currentPageData, currentPage, handleTTSToggle]);
+
+  // TTS Keyboard shortcuts
+  useEffect(() => {
+    const handleTTSKeyDown = (e) => {
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+      
+      switch (e.key) {
+        case 'ArrowLeft':
+          if (e.ctrlKey && ttsPlaying) {
+            e.preventDefault();
+            handleTTSSkipBackward();
+          }
+          break;
+        case 'ArrowRight':
+          if (e.ctrlKey && ttsPlaying) {
+            e.preventDefault();
+            handleTTSSkipForward();
+          }
+          break;
+        case ' ':
+          if (e.ctrlKey) {
+            e.preventDefault();
+            handleTTSToggle();
+          }
+          break;
+        default:
+          break;
+      }
+    };
+
+    window.addEventListener('keydown', handleTTSKeyDown);
+    return () => window.removeEventListener('keydown', handleTTSKeyDown);
+  }, [ttsPlaying, handleTTSToggle, handleTTSSkipBackward, handleTTSSkipForward]);
 
   return (
     <div className={`reader ${theme} ${focusMode ? 'focus-mode' : ''}`}>
@@ -517,14 +1157,56 @@ const Reader = () => {
               )}
             </div>
 
-            <button 
-              className={`setting-button ${focusMode ? 'active' : ''}`}
-              onClick={() => setFocusMode(!focusMode)}
-              title="Focus mode"
-            >
-              <Focus size={14} />
-              Focus
-            </button>
+            {/* Focus Mode with Dropdown */}
+            <div className={`setting-dropdown ${focusMode ? 'focus-active' : ''}`}>
+              <button 
+                className={`setting-button ${focusMode ? 'active' : ''}`}
+                onClick={() => setFocusMode(!focusMode)}
+                title="Focus mode"
+              >
+                <Focus size={14} />
+                Focus
+              </button>
+              {focusMode && (
+                <div className="focus-controls-dropdown">
+                  <div className="focus-control-group">
+                    <label>Highlight Type:</label>
+                    <select 
+                      value={focusHighlightType} 
+                      onChange={(e) => setFocusHighlightType(e.target.value)}
+                      className="focus-select"
+                    >
+                      <option value="line">Line by Line</option>
+                      <option value="sentence">Sentence</option>
+                      <option value="paragraph">Paragraph</option>
+                    </select>
+                  </div>
+                  <div className="focus-control-group">
+                    <label>Auto-scroll:</label>
+                    <button 
+                      className={`focus-toggle ${autoScroll ? 'active' : ''}`}
+                      onClick={() => setAutoScroll(!autoScroll)}
+                    >
+                      {autoScroll ? <PauseIcon size={12} /> : <PlayIcon size={12} />}
+                    </button>
+                  </div>
+                  {autoScroll && (
+                    <div className="focus-control-group">
+                      <label>Speed (WPM):</label>
+                      <input 
+                        type="range" 
+                        min="100" 
+                        max="400" 
+                        value={readingSpeed}
+                        onChange={(e) => setReadingSpeed(parseInt(e.target.value))}
+                        className="speed-slider"
+                      />
+                      <span className="speed-value">{readingSpeed}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
 
             <button 
               className={`setting-button ${theme === 'dark' ? 'active' : ''}`}
@@ -550,13 +1232,6 @@ const Reader = () => {
               >
                 <div className="sidebar-tabs">
                   <button 
-                    className={`tab-button ${activeLeftTab === 'search' ? 'active' : ''}`}
-                    onClick={() => setActiveLeftTab('search')}
-                  >
-                    <Search size={16} />
-                    Search
-                  </button>
-                  <button 
                     className={`tab-button ${activeLeftTab === 'bookmarks' ? 'active' : ''}`}
                     onClick={() => setActiveLeftTab('bookmarks')}
                   >
@@ -566,31 +1241,6 @@ const Reader = () => {
                 </div>
 
                 <div className="sidebar-content">
-                  {activeLeftTab === 'search' && (
-                    <div className="search-panel">
-                      <div className="search-input-container">
-                        <Search size={16} className="search-icon" />
-                        <input 
-                          type="text" 
-                          placeholder="Search in document..."
-                          value={searchQuery}
-                          onChange={(e) => setSearchQuery(e.target.value)}
-                          className="search-input"
-                        />
-                      </div>
-                      <div className="search-results">
-                        {searchQuery ? (
-                          <div className="search-result-item">
-                            <div className="result-page">Page {currentPage}</div>
-                            <div className="result-text">Sample search result for "{searchQuery}"</div>
-                          </div>
-                        ) : (
-                          <div className="no-results">Enter search terms to find content</div>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
                   {activeLeftTab === 'bookmarks' && (
                     <div className="bookmarks-panel">
                       <div className="bookmark-item">
@@ -611,12 +1261,83 @@ const Reader = () => {
 
           {/* Content Area */}
           <main className={`content-area theme-${backgroundTheme} font-${fontFamily}`}>
-            {/* Focus Mode - Line highlighting overlay */}
+            {/* Enhanced Focus Mode */}
             {focusMode && (
-              <div className="focus-overlay">
+              <div className={`focus-overlay focus-${focusHighlightType}`}>
                 <div className="focus-dimmer focus-top"></div>
-                <div className="focus-highlight"></div>
+                <div className="focus-highlight-area">
+                  <div className="focus-highlight-border"></div>
+                  <div className="focus-progress-indicator">
+                    <div className="progress-dots">
+                      {[...Array(6)].map((_, i) => (
+                        <div 
+                          key={i} 
+                          className={`progress-dot ${i <= Math.floor(focusProgress * 5) ? 'active' : ''}`}
+                        />
+                      ))}
+                    </div>
+                    <div className="progress-text">
+                      {focusHighlightType === 'line' ? 'Line Focus' : 
+                       focusHighlightType === 'sentence' ? 'Sentence Focus' : 'Paragraph Focus'}
+                    </div>
+                  </div>
+                  {autoScroll && (
+                    <div className="auto-scroll-indicator">
+                      <div className="scroll-icon">
+                        <Zap size={16} />
+                      </div>
+                      <div className="scroll-progress">
+                        <div 
+                          className="scroll-progress-bar" 
+                          style={{ width: `${focusProgress * 100}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
                 <div className="focus-dimmer focus-bottom"></div>
+                
+                {/* Focus Mode Controls Overlay */}
+                <div className="focus-controls-overlay">
+                  <button 
+                    className="focus-control-btn"
+                    onClick={() => setFocusProgress(Math.max(0, focusProgress - 0.1))}
+                    title="Previous section"
+                  >
+                    <ChevronLeft size={20} />
+                  </button>
+                  <button 
+                    className="focus-control-btn primary"
+                    onClick={() => setAutoScroll(!autoScroll)}
+                    title={autoScroll ? 'Pause auto-scroll' : 'Start auto-scroll'}
+                  >
+                    {autoScroll ? <PauseIcon size={20} /> : <PlayIcon size={20} />}
+                  </button>
+                  <button 
+                    className="focus-control-btn"
+                    onClick={() => setFocusProgress(Math.min(1, focusProgress + 0.1))}
+                    title="Next section"
+                  >
+                    <ChevronRight size={20} />
+                  </button>
+                  <button 
+                    className="focus-control-btn reset"
+                    onClick={() => {
+                      setFocusProgress(0);
+                      setAutoScroll(false);
+                    }}
+                    title="Reset focus"
+                  >
+                    <RotateCcw size={20} />
+                  </button>
+                  <button 
+                    className="focus-control-btn focus-toggle"
+                    onClick={() => setFocusMode(false)}
+                    title="Exit focus mode"
+                  >
+                    <Focus size={20} />
+                  </button>
+                </div>
               </div>
             )}
             
@@ -670,20 +1391,34 @@ const Reader = () => {
                     {currentPageData.content_blocks && currentPageData.content_blocks
                       .sort((a, b) => a.order - b.order)
                       .map((block, index) => {
+                        // Calculate if this block should be highlighted in focus mode
+                        const totalBlocks = currentPageData.content_blocks.length;
+                        const blockProgress = index / totalBlocks;
+                        const isInFocus = focusMode && 
+                          blockProgress >= focusProgress - 0.1 && 
+                          blockProgress <= focusProgress + 0.1;
+                        
                         // Render text blocks (paragraph, text, heading)
                         if (block.type === 'paragraph' || block.type === 'text' || block.type === 'heading') {
                           return (
                     <motion.div
                       key={`${block.page_number}-${block.order}`}
-                      className={`content-block ${block.type}`}
+                      className={`content-block ${block.type} ${isInFocus ? 'focus-highlighted' : ''}`}
                       initial={{ opacity: 0, y: 10 }}
-                      animate={{ opacity: 1, y: 0 }}
+                      animate={{ 
+                        opacity: focusMode ? (isInFocus ? 1 : 0.3) : 1, 
+                        y: 0,
+                        scale: isInFocus ? 1.02 : 1
+                      }}
                       transition={{ duration: 0.3, delay: index * 0.05 }}
                     >
                       <p 
-                        className="reflow-paragraph"
+                        className={`reflow-paragraph ${isInFocus ? 'focus-active' : ''}`}
                         dangerouslySetInnerHTML={{
-                          __html: highlightSearchText(block.content, block.order, currentPage)
+                          __html: addTTSWordSpans(
+                            highlightSearchText(block.content, block.order, currentPage),
+                            block.order
+                          )
                         }}
                       />
                       {block.metadata?.ocr && (
@@ -691,7 +1426,39 @@ const Reader = () => {
                           OCR
                         </span>
                       )}
+                      {isInFocus && focusMode && (
+                        <div className="focus-highlight-glow"></div>
+                      )}
                     </motion.div>
+                          );
+                        }
+                        
+                        // Render table blocks
+                        if (block.type === 'table') {
+                          return (
+                            <motion.div
+                              key={`${block.page_number}-${block.order}`}
+                              className={`content-block table ${isInFocus ? 'focus-highlighted' : ''}`}
+                              initial={{ opacity: 0, y: 10 }}
+                              animate={{ 
+                                opacity: focusMode ? (isInFocus ? 1 : 0.3) : 1, 
+                                y: 0,
+                                scale: isInFocus ? 1.02 : 1
+                              }}
+                              transition={{ duration: 0.3, delay: index * 0.05 }}
+                            >
+                              <div 
+                                className="reflow-table"
+                                dangerouslySetInnerHTML={{
+                                  __html: highlightSearchText(block.content, block.order, currentPage)
+                                }}
+                              />
+                              {block.metadata?.table_type && (
+                                <span className="table-badge" title={`Table with ${block.metadata.rows || 0} rows`}>
+                                  TABLE
+                                </span>
+                              )}
+                            </motion.div>
                           );
                         }
                         
@@ -742,11 +1509,11 @@ const Reader = () => {
                   </button>
                 </div>
                 <div className="drawer-content">
-                  <div className="annotation-item">
-                    <MessageSquare size={14} />
-                    <div className="annotation-text">Sample annotation on page {currentPage}</div>
+                  <div className="no-annotations">
+                    <MessageSquare size={24} />
+                    <p>No annotations yet</p>
+                    <p className="annotation-hint">Add annotations by selecting text</p>
                   </div>
-                  <div className="no-annotations">No annotations yet</div>
                 </div>
               </motion.aside>
             )}
@@ -756,17 +1523,28 @@ const Reader = () => {
         {/* Bottom TTS Bar */}
         <div className="tts-bar">
           <div className="tts-controls">
-            <button className="tts-button" title="Previous">
+            <button 
+              className="tts-button" 
+              onClick={handleTTSSkipBackward}
+              disabled={!ttsPlaying}
+              title="Skip to Previous Paragraph"
+            >
               <SkipBack size={16} />
             </button>
             <button 
-              className="tts-button primary" 
+              className={`tts-button ${ttsSupported ? 'primary' : 'disabled'}`}
               onClick={handleTTSToggle}
-              title={ttsPlaying ? 'Stop Reading' : 'Read Aloud'}
+              disabled={!ttsSupported}
+              title={!ttsSupported ? 'Text-to-speech not supported in this browser' : (ttsPlaying ? 'Stop Reading' : 'Read Aloud')}
             >
               {ttsPlaying ? <Pause size={16} /> : <Play size={16} />}
             </button>
-            <button className="tts-button" title="Next">
+            <button 
+              className="tts-button" 
+              onClick={handleTTSSkipForward}
+              disabled={!ttsPlaying}
+              title="Skip to Next Paragraph"
+            >
               <SkipForward size={16} />
             </button>
           </div>
@@ -774,18 +1552,12 @@ const Reader = () => {
           <div className="tts-info">
             <Volume2 size={16} />
             <span className="tts-text">
-              {ttsPlaying ? 'Reading page content...' : 'Text-to-Speech ready'}
+              {!ttsSupported ? 'TTS not supported in this browser' : 
+               ttsPlaying ? `Reading paragraph ${(ttsParagraphIndex || 0) + 1}...` : 'Text-to-Speech ready'}
             </span>
           </div>
 
           <div className="tts-actions">
-            <button 
-              className="toggle-button"
-              onClick={() => setLeftSidebarOpen(!leftSidebarOpen)}
-              title="Toggle search (Press /)"
-            >
-              <Search size={16} />
-            </button>
             <button 
               className="toggle-button"
               onClick={() => setRightDrawerOpen(!rightDrawerOpen)}
@@ -810,6 +1582,181 @@ const Reader = () => {
           isOpen={chatbotOpen}
           onToggle={() => setChatbotOpen(!chatbotOpen)}
         />
+
+        {/* Floating Search */}
+        {floatingSearchOpen && (
+          <motion.div 
+            className="floating-search-overlay"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setFloatingSearchOpen(false)}
+          >
+            <motion.div 
+              className="floating-search-container"
+              initial={{ scale: 0.9, opacity: 0, y: -20 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.9, opacity: 0, y: -20 }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Search Input */}
+              <div className="floating-search-input-container">
+                <Search size={20} className="floating-search-icon" />
+                <input
+                  type="text"
+                  className="floating-search-input"
+                  placeholder="Search in document..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      performSearch();
+                    }
+                    if (e.key === 'Escape') {
+                      setFloatingSearchOpen(false);
+                    }
+                  }}
+                />
+                {searchQuery && (
+                  <button 
+                    className="floating-search-clear"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setSearchResults([]);
+                    }}
+                  >
+                    <X size={16} />
+                  </button>
+                )}
+              </div>
+
+              {/* Search Results */}
+              {searchQuery && (
+                <div className="floating-search-results">
+                  {searchResults.length > 0 ? (
+                    <>
+                      {/* Results Header */}
+                      <div className="floating-search-header">
+                        <div className="floating-search-count">
+                          {searchResults.length} result{searchResults.length !== 1 ? 's' : ''} found
+                        </div>
+                        <div className="floating-search-nav">
+                          <button 
+                            className="floating-nav-btn"
+                            onClick={goToPrevResult}
+                            disabled={searchResults.length === 0}
+                            title="Previous result (↑)"
+                          >
+                            <ChevronLeft size={16} />
+                          </button>
+                          <span className="floating-nav-indicator">
+                            {currentSearchIndex + 1} / {searchResults.length}
+                          </span>
+                          <button 
+                            className="floating-nav-btn"
+                            onClick={goToNextResult}
+                            disabled={searchResults.length === 0}
+                            title="Next result (↓)"
+                          >
+                            <ChevronRight size={16} />
+                          </button>
+                          {searchResults.length > 0 && (
+                            <button 
+                              className="floating-nav-btn clear-highlights-btn"
+                              onClick={() => {
+                                setSearchResults([]);
+                                setCurrentSearchIndex(0);
+                                setSearchQuery('');
+                              }}
+                              title="Clear highlights"
+                            >
+                              <X size={16} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Results List */}
+                      <div className="floating-search-results-list">
+                        {searchResults.map((result, index) => (
+                          <div 
+                            key={index}
+                            className={`floating-search-result-item ${index === currentSearchIndex ? 'active' : ''}`}
+                            onClick={() => {
+                              setCurrentSearchIndex(index);
+                              setCurrentPage(result.pageNumber);
+                              // Scroll to the highlighted result after a short delay
+                              setTimeout(() => {
+                                const currentHighlight = document.querySelector('.highlight-current');
+                                if (currentHighlight) {
+                                  currentHighlight.scrollIntoView({ 
+                                    behavior: 'smooth', 
+                                    block: 'center',
+                                    inline: 'nearest'
+                                  });
+                                }
+                              }, 300);
+                            }}
+                          >
+                            <div className="floating-result-page">Page {result.pageNumber}</div>
+                            <div className="floating-result-context">
+                              ...{result.context}...
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </>
+                  ) : (
+                    <div className="floating-no-results">
+                      <Search size={32} />
+                      <p>No results found for "{searchQuery}"</p>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Action Icons */}
+              <div className="floating-search-actions">
+                <button 
+                  className="action-icon-btn"
+                  onClick={() => setFloatingSearchOpen(false)}
+                  title="Close search (Esc)"
+                >
+                  <X size={14} />
+                </button>
+                <button 
+                  className="action-icon-btn"
+                  onClick={goToPrevResult}
+                  disabled={searchResults.length === 0}
+                  title="Previous result (↑)"
+                >
+                  <ChevronLeft size={14} />
+                </button>
+                <button 
+                  className="action-icon-btn"
+                  onClick={goToNextResult}
+                  disabled={searchResults.length === 0}
+                  title="Next result (↓)"
+                >
+                  <ChevronRight size={14} />
+                </button>
+                {searchResults.length > 0 && (
+                  <button 
+                    className="action-icon-btn clear-action-btn"
+                    onClick={() => {
+                      setSearchResults([]);
+                      setCurrentSearchIndex(0);
+                      setSearchQuery('');
+                    }}
+                    title="Clear highlights (Ctrl+Esc)"
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
 
         {/* Search Popup */}
         {showSearchPopup && (
@@ -935,6 +1882,85 @@ const Reader = () => {
             </motion.div>
           </motion.div>
         )}
+
+        {/* Synonym Popup */}
+        {wordSynonyms && (
+          <motion.div
+            className="synonym-popup-overlay"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => {
+              setWordSynonyms(null);
+              setSelectedWord(null);
+            }}
+          >
+            <motion.div
+              className="synonym-popup"
+              initial={{ scale: 0.9, opacity: 0, y: -20 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.9, opacity: 0, y: -20 }}
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                left: synonymPopupPosition.x,
+                top: synonymPopupPosition.y,
+                transform: 'translate(-50%, -100%)'
+              }}
+            >
+              <div className="synonym-popup-header">
+                <Type size={16} />
+                <span className="synonym-word">{wordSynonyms.word}</span>
+                {wordSynonyms.phonetic && (
+                  <span className="synonym-phonetic">{wordSynonyms.phonetic}</span>
+                )}
+                <button
+                  className="synonym-close"
+                  onClick={() => {
+                    setWordSynonyms(null);
+                    setSelectedWord(null);
+                  }}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <div className="synonym-content">
+                <div className="synonym-definition">
+                  <strong>Definition:</strong> {wordSynonyms.definition}
+                </div>
+
+                {wordSynonyms.synonyms && wordSynonyms.synonyms.length > 0 && (
+                  <div className="synonym-list">
+                    <strong>Synonyms:</strong>
+                    <div className="synonym-tags">
+                      {wordSynonyms.synonyms.map((synonym, idx) => (
+                        <span key={idx} className="synonym-tag">
+                          {synonym}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {loadingSynonyms && (
+                  <div className="synonym-loading">
+                    <Loader2 size={16} className="spinner" />
+                    <span>Loading...</span>
+                  </div>
+                )}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+
+        {/* Floating Search Button */}
+        <button 
+          className="floating-search-button"
+          onClick={() => setFloatingSearchOpen(true)}
+          title="Search in document (Press /)"
+        >
+          <Search size={20} />
+        </button>
       </div>
     </div>
   );

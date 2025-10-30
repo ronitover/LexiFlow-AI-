@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { Eye, EyeOff, FileText, ArrowRight, CheckCircle } from 'lucide-react';
+import { Eye, EyeOff, FileText, ArrowRight, CheckCircle, Shield, Users, Brain, Target } from 'lucide-react';
 import { authAPI } from '../services/api';
-import './Register.css';
+// Using Tailwind CSS for styling
 
 const Register = () => {
   const navigate = useNavigate();
@@ -146,39 +146,131 @@ const Register = () => {
   };
 
   return (
-    <div className="auth-container">
-      <motion.div
-        className="auth-header"
-        initial={{ opacity: 0, y: -20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.5 }}
-      >
-        <div className="logo">
-          <FileText className="logo-icon" />
-          <span className="logo-text">AI PDF Reader</span>
-        </div>
-      </motion.div>
+    <div className="min-h-screen bg-gradient-to-br from-slate-900 via-blue-900 to-indigo-900 text-white relative overflow-hidden">
+      {/* 3D Background Elements */}
+      <div className="absolute inset-0">
+        <div className="absolute top-20 left-10 w-72 h-72 bg-blue-500/10 rounded-full blur-3xl transform rotate-12"></div>
+        <div className="absolute bottom-20 right-10 w-96 h-96 bg-purple-500/10 rounded-full blur-3xl transform -rotate-12"></div>
+        <div className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 w-80 h-80 bg-indigo-500/5 rounded-full blur-3xl"></div>
+        
+        {/* 3D Floating Elements */}
+        <motion.div 
+          className="absolute top-32 right-20 w-16 h-16 bg-gradient-to-r from-blue-400 to-purple-400 rounded-2xl opacity-20"
+          animate={{ 
+            y: [0, -20, 0],
+            rotate: [0, 5, 0]
+          }}
+          transition={{ 
+            duration: 4,
+            repeat: Infinity,
+            ease: "easeInOut"
+          }}
+        />
+        <motion.div 
+          className="absolute bottom-32 left-20 w-12 h-12 bg-gradient-to-r from-purple-400 to-pink-400 rounded-xl opacity-30"
+          animate={{ 
+            y: [0, 15, 0],
+            rotate: [0, -5, 0]
+          }}
+          transition={{ 
+            duration: 3,
+            repeat: Infinity,
+            ease: "easeInOut",
+            delay: 1
+          }}
+        />
+        
+        {/* 3D Geometric Shapes */}
+        <motion.div 
+          className="absolute top-1/4 left-20 w-24 h-24 bg-gradient-to-r from-blue-400/20 to-purple-400/20 rounded-2xl transform rotate-45"
+          animate={{ 
+            rotate: [45, 405, 45],
+            scale: [1, 1.1, 1]
+          }}
+          transition={{ 
+            duration: 8,
+            repeat: Infinity,
+            ease: "easeInOut"
+          }}
+        />
+        <motion.div 
+          className="absolute bottom-1/4 right-20 w-16 h-16 bg-gradient-to-r from-purple-400/30 to-pink-400/30 rounded-full"
+          animate={{ 
+            y: [0, -30, 0],
+            x: [0, 20, 0]
+          }}
+          transition={{ 
+            duration: 6,
+            repeat: Infinity,
+            ease: "easeInOut",
+            delay: 2
+          }}
+        />
+        
+        {/* Additional 3D Elements for Register */}
+        <motion.div 
+          className="absolute top-1/3 right-1/4 w-20 h-20 bg-gradient-to-r from-indigo-400/20 to-blue-400/20 rounded-lg transform -rotate-12"
+          animate={{ 
+            rotate: [-12, 348, -12],
+            scale: [1, 0.9, 1]
+          }}
+          transition={{ 
+            duration: 5,
+            repeat: Infinity,
+            ease: "easeInOut",
+            delay: 1
+          }}
+        />
+        <motion.div 
+          className="absolute bottom-1/3 left-1/4 w-14 h-14 bg-gradient-to-r from-pink-400/25 to-purple-400/25 rounded-xl"
+          animate={{ 
+            y: [0, -25, 0],
+            rotate: [0, 180, 0]
+          }}
+          transition={{ 
+            duration: 7,
+            repeat: Infinity,
+            ease: "easeInOut",
+            delay: 3
+          }}
+        />
+      </div>
+
+      <div className="relative z-10 flex flex-col justify-center py-12 sm:px-6 lg:px-8">
+        <motion.div
+          className="sm:mx-auto sm:w-full sm:max-w-md"
+          initial={{ opacity: 0, y: -20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.5 }}
+        >
+          <div className="flex justify-center items-center space-x-3 mb-8">
+            <div className="w-12 h-12 bg-gradient-to-r from-blue-400 to-purple-400 rounded-xl flex items-center justify-center shadow-lg">
+              <FileText className="w-7 h-7 text-white" />
+            </div>
+            <span className="text-2xl font-bold text-white">LexiFlow</span>
+          </div>
+        </motion.div>
 
       <motion.div
-        className="auth-card register-card"
+        className="sm:mx-auto sm:w-full sm:max-w-md"
         variants={containerVariants}
         initial="hidden"
         animate="visible"
       >
         <motion.div
-          className="auth-form"
+          className="bg-white/10 backdrop-blur-sm py-8 px-4 shadow-2xl rounded-3xl sm:px-10 border border-white/20"
           variants={formVariants}
           initial="hidden"
           animate="visible"
         >
-          <div className="auth-title">
-            <h1>Create Your Account</h1>
-            <p>Join us to start reading PDFs with AI assistance</p>
+          <div className="text-center mb-8">
+            <h1 className="text-3xl font-bold text-white mb-2">Create Your Account</h1>
+            <p className="text-white/80">Join LexiFlow to start your accessible reading journey</p>
           </div>
 
-          <form onSubmit={handleSubmit} className="form">
-            <div className="form-group">
-              <label htmlFor="fullName" className="form-label">
+          <form onSubmit={handleSubmit} className="space-y-6">
+            <div>
+              <label htmlFor="fullName" className="block text-sm font-medium text-white/90 mb-2">
                 Full Name
               </label>
               <input
@@ -187,13 +279,15 @@ const Register = () => {
                 name="fullName"
                 value={formData.fullName}
                 onChange={handleChange}
-                className={`form-input ${errors.fullName ? 'error' : ''}`}
+                className={`w-full px-4 py-3 bg-white/10 border border-white/20 rounded-lg focus:ring-2 focus:ring-blue-400 focus:border-transparent transition-all duration-200 text-white placeholder-white/60 ${
+                  errors.fullName ? 'border-red-400 bg-red-500/10' : ''
+                }`}
                 placeholder="Enter your full name"
                 autoComplete="name"
               />
               {errors.fullName && (
                 <motion.span
-                  className="error-message"
+                  className="text-red-500 text-sm mt-1 block"
                   initial={{ opacity: 0, y: -10 }}
                   animate={{ opacity: 1, y: 0 }}
                 >
@@ -202,8 +296,8 @@ const Register = () => {
               )}
             </div>
 
-            <div className="form-group">
-              <label htmlFor="email" className="form-label">
+            <div>
+              <label htmlFor="email" className="block text-sm font-medium text-white/90 mb-2">
                 Email Address
               </label>
               <input
@@ -212,13 +306,15 @@ const Register = () => {
                 name="email"
                 value={formData.email}
                 onChange={handleChange}
-                className={`form-input ${errors.email ? 'error' : ''}`}
+                className={`w-full px-4 py-3 bg-white/10 border border-white/20 rounded-lg focus:ring-2 focus:ring-blue-400 focus:border-transparent transition-all duration-200 text-white placeholder-white/60 ${
+                  errors.email ? 'border-red-400 bg-red-500/10' : ''
+                }`}
                 placeholder="Enter your email address"
                 autoComplete="email"
               />
               {errors.email && (
                 <motion.span
-                  className="error-message"
+                  className="text-red-500 text-sm mt-1 block"
                   initial={{ opacity: 0, y: -10 }}
                   animate={{ opacity: 1, y: 0 }}
                 >
@@ -227,24 +323,26 @@ const Register = () => {
               )}
             </div>
 
-            <div className="form-group">
-              <label htmlFor="password" className="form-label">
+            <div>
+              <label htmlFor="password" className="block text-sm font-medium text-white/90 mb-2">
                 Password
               </label>
-              <div className="password-input-wrapper">
+              <div className="relative">
                 <input
                   type={showPassword ? 'text' : 'password'}
                   id="password"
                   name="password"
                   value={formData.password}
                   onChange={handleChange}
-                  className={`form-input ${errors.password ? 'error' : ''}`}
+                  className={`w-full px-4 py-3 pr-12 bg-white/10 border border-white/20 rounded-lg focus:ring-2 focus:ring-blue-400 focus:border-transparent transition-all duration-200 text-white placeholder-white/60 ${
+                    errors.password ? 'border-red-400 bg-red-500/10' : ''
+                  }`}
                   placeholder="Create a strong password"
                   autoComplete="new-password"
                 />
                 <button
                   type="button"
-                  className="password-toggle"
+                  className="absolute right-3 top-1/2 transform -translate-y-1/2 text-white/60 hover:text-white transition-colors"
                   onClick={() => setShowPassword(!showPassword)}
                   tabIndex={-1}
                 >
@@ -254,22 +352,24 @@ const Register = () => {
               
               {formData.password && (
                 <motion.div
-                  className="password-strength"
+                  className="mt-2"
                   initial={{ opacity: 0, height: 0 }}
                   animate={{ opacity: 1, height: 'auto' }}
                 >
-                  <div className="password-strength-bar">
+                  <div className="w-full bg-white/10 rounded-full h-2 mb-2">
                     <div 
-                      className="password-strength-fill"
+                      className="h-2 rounded-full transition-all duration-300"
                       style={{
                         width: `${(passwordStrength / 5) * 100}%`,
-                        backgroundColor: getPasswordStrengthColor(passwordStrength)
+                        backgroundColor: passwordStrength <= 2 ? '#ef4444' : passwordStrength <= 3 ? '#f59e0b' : '#10b981'
                       }}
                     />
                   </div>
                   <span 
-                    className="password-strength-label"
-                    style={{ color: getPasswordStrengthColor(passwordStrength) }}
+                    className="text-sm"
+                    style={{ 
+                      color: passwordStrength <= 2 ? '#ef4444' : passwordStrength <= 3 ? '#f59e0b' : '#10b981'
+                    }}
                   >
                     {getPasswordStrengthLabel(passwordStrength)}
                   </span>
@@ -278,7 +378,7 @@ const Register = () => {
               
               {errors.password && (
                 <motion.span
-                  className="error-message"
+                  className="text-red-500 text-sm mt-1 block"
                   initial={{ opacity: 0, y: -10 }}
                   animate={{ opacity: 1, y: 0 }}
                 >
@@ -287,24 +387,26 @@ const Register = () => {
               )}
             </div>
 
-            <div className="form-group">
-              <label htmlFor="confirmPassword" className="form-label">
+            <div>
+              <label htmlFor="confirmPassword" className="block text-sm font-medium text-white/90 mb-2">
                 Confirm Password
               </label>
-              <div className="password-input-wrapper">
+              <div className="relative">
                 <input
                   type={showConfirmPassword ? 'text' : 'password'}
                   id="confirmPassword"
                   name="confirmPassword"
                   value={formData.confirmPassword}
                   onChange={handleChange}
-                  className={`form-input ${errors.confirmPassword ? 'error' : ''}`}
+                  className={`w-full px-4 py-3 pr-12 bg-white/10 border border-white/20 rounded-lg focus:ring-2 focus:ring-blue-400 focus:border-transparent transition-all duration-200 text-white placeholder-white/60 ${
+                    errors.confirmPassword ? 'border-red-400 bg-red-500/10' : ''
+                  }`}
                   placeholder="Confirm your password"
                   autoComplete="new-password"
                 />
                 <button
                   type="button"
-                  className="password-toggle"
+                  className="absolute right-3 top-1/2 transform -translate-y-1/2 text-white/60 hover:text-white transition-colors"
                   onClick={() => setShowConfirmPassword(!showConfirmPassword)}
                   tabIndex={-1}
                 >
@@ -314,7 +416,7 @@ const Register = () => {
               
               {formData.confirmPassword && formData.password === formData.confirmPassword && (
                 <motion.div
-                  className="password-match"
+                  className="flex items-center space-x-2 text-green-400 text-sm mt-2"
                   initial={{ opacity: 0, x: -10 }}
                   animate={{ opacity: 1, x: 0 }}
                 >
@@ -325,7 +427,7 @@ const Register = () => {
               
               {errors.confirmPassword && (
                 <motion.span
-                  className="error-message"
+                  className="text-red-500 text-sm mt-1 block"
                   initial={{ opacity: 0, y: -10 }}
                   animate={{ opacity: 1, y: 0 }}
                 >
@@ -336,10 +438,9 @@ const Register = () => {
 
             {errors.general && (
               <motion.div
-                className="error-message"
+                className="text-red-300 text-sm text-center p-3 bg-red-500/10 border border-red-400/20 rounded-lg"
                 initial={{ opacity: 0, y: -10 }}
                 animate={{ opacity: 1, y: 0 }}
-                style={{ marginBottom: '1rem', textAlign: 'center' }}
               >
                 {errors.general}
               </motion.div>
@@ -347,30 +448,34 @@ const Register = () => {
 
             <motion.button
               type="submit"
-              className="submit-button"
+              className={`w-full flex items-center justify-center space-x-2 py-3 px-4 rounded-lg font-semibold transition-all duration-200 ${
+                isLoading 
+                  ? 'bg-white/20 cursor-not-allowed' 
+                  : 'bg-gradient-to-r from-blue-500 to-purple-500 hover:from-blue-600 hover:to-purple-600 shadow-lg hover:shadow-blue-500/25'
+              } text-white`}
               disabled={isLoading}
-              whileHover={{ scale: 1.02 }}
-              whileTap={{ scale: 0.98 }}
+              whileHover={{ scale: isLoading ? 1 : 1.02 }}
+              whileTap={{ scale: isLoading ? 1 : 0.98 }}
             >
               {isLoading ? (
                 <motion.div
-                  className="loading-spinner"
+                  className="w-5 h-5 border-2 border-white border-t-transparent rounded-full"
                   animate={{ rotate: 360 }}
                   transition={{ duration: 1, repeat: Infinity, ease: 'linear' }}
                 />
               ) : (
                 <>
-                  Create Account
+                  <span>Create Account</span>
                   <ArrowRight size={20} />
                 </>
               )}
             </motion.button>
           </form>
 
-          <div className="auth-footer">
-            <p>
+          <div className="mt-8 text-center">
+            <p className="text-white/80">
               Already have an account?{' '}
-              <Link to="/login" className="auth-link">
+              <Link to="/login" className="text-blue-300 hover:text-blue-200 font-semibold transition-colors">
                 Sign In
               </Link>
             </p>
@@ -378,10 +483,23 @@ const Register = () => {
         </motion.div>
       </motion.div>
 
-      <div className="auth-links">
-        <Link to="/terms" className="footer-link">Terms of Service</Link>
-        <span className="footer-separator">•</span>
-        <Link to="/privacy" className="footer-link">Privacy Policy</Link>
+      {/* Trust Indicators */}
+      <div className="mt-8 text-center">
+        <div className="flex justify-center items-center space-x-8 text-white/60 text-sm mb-6">
+          <div className="flex items-center space-x-2">
+            <Shield size={16} />
+            <span>Privacy First</span>
+          </div>
+          <div className="flex items-center space-x-2">
+            <Users size={16} />
+            <span>Accessibility Focused</span>
+          </div>
+          <div className="flex items-center space-x-2">
+            <Brain size={16} />
+            <span>AI-Powered</span>
+          </div>
+        </div>
+      </div>
       </div>
     </div>
   );

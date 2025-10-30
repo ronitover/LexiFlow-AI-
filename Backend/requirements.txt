@@ -1,17 +1,43 @@
-fastapi==0.104.1
-uvicorn[standard]==0.24.0
+# Core FastAPI dependencies
+fastapi==0.110.0
+uvicorn[standard]==0.27.1
+pydantic==2.6.1
+pydantic-settings==2.2.1
+
+# Authentication & Security
 python-jose[cryptography]==3.3.0
-passlib==1.7.4
-bcrypt==4.0.1
-python-multipart==0.0.6
-email-validator==2.1.0
-python-dotenv==1.0.0
-pydantic==2.5.0
-pydantic-settings==2.1.0
-requests==2.32.5
-pymongo==4.6.1
-pymupdf==1.23.8
+passlib[bcrypt]==1.7.4
+python-multipart==0.0.9
+email-validator==2.1.1
+
+# Database
+pymongo==4.6.2
+
+# PDF Processing & OCR
+pymupdf==1.24.0
 pytesseract==0.3.10
-Pillow==10.1.0
-pdf2image==1.16.3
+Pillow==10.2.0
+pdf2image==1.17.0
+
+# HTTP & Utilities
+requests==2.31.0
+python-dotenv==1.0.1
+
+# Additional dependencies for better compatibility
+aiofiles==23.2.1
+httpx==0.27.0
+psutil==5.9.8
+
+# Multi-format document processing
+python-docx==1.1.0
+openpyxl==3.1.2
+python-pptx==0.6.23
+
+# Enhanced OCR capabilities
+opencv-python==4.9.0.80
+langdetect==1.0.9
+
+# Development & Testing (optional - can be removed for production)
+# pytest==8.0.0
+# pytest-asyncio==0.23.5
 

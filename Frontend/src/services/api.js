@@ -179,6 +179,68 @@ export const pdfAPI = {
       throw error.response?.data || error;
     }
   },
+
+  // Async processing endpoints
+  uploadDocumentAsync: async (file) => {
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      
+      const response = await api.post('/pdf/upload-async', formData, {
+        headers: {
+          'Content-Type': 'multipart/form-data',
+        },
+      });
+      return response;
+    } catch (error) {
+      throw error;
+    }
+  },
+
+  getProcessingStatus: async (taskId) => {
+    try {
+      const response = await api.get(`/pdf/processing/${taskId}`);
+      return response;
+    } catch (error) {
+      throw error;
+    }
+  },
+
+  getUserProcessingTasks: async () => {
+    try {
+      const response = await api.get('/pdf/processing');
+      return response.data;
+    } catch (error) {
+      throw error.response?.data || error;
+    }
+  },
+
+  cancelProcessingTask: async (taskId) => {
+    try {
+      const response = await api.delete(`/pdf/processing/${taskId}`);
+      return response.data;
+    } catch (error) {
+      throw error.response?.data || error;
+    }
+  },
+
+  getProcessingResult: async (taskId) => {
+    try {
+      const response = await api.get(`/pdf/processing/${taskId}/result`);
+      return response;
+    } catch (error) {
+      throw error;
+    }
+  },
+
+  getSupportedFormats: async () => {
+    try {
+      const response = await api.get('/pdf/supported-formats');
+      return response.data;
+    } catch (error) {
+      throw error.response?.data || error;
+    }
+  },
 };
 
 export default api;

@@ -9,7 +9,7 @@ import {
   Loader2,
   Sparkles
 } from 'lucide-react';
-import './PDFChatbot.css';
+// Using Tailwind CSS for styling
 
 const PDFChatbot = ({ pdfData, currentPage, isOpen, onToggle }) => {
   const [messages, setMessages] = useState([
@@ -131,41 +131,41 @@ What specific aspect would you like help with?`;
 
   return (
     <motion.div
-      className={`pdf-chatbot ${isMinimized ? 'minimized' : ''}`}
+      className={`fixed bottom-4 right-4 w-96 h-96 bg-white rounded-2xl shadow-2xl border border-slate-200 z-50 ${isMinimized ? 'h-16' : ''}`}
       initial={{ opacity: 0, y: 20, scale: 0.95 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
       exit={{ opacity: 0, y: 20, scale: 0.95 }}
       transition={{ duration: 0.3, ease: [0.4, 0, 0.2, 1] }}
     >
       {/* Header */}
-      <div className="chatbot-header">
-        <div className="header-info">
-          <div className="bot-avatar">
-            <Bot size={16} />
+      <div className="flex items-center justify-between p-4 border-b border-slate-200">
+        <div className="flex items-center space-x-3">
+          <div className="w-8 h-8 bg-gradient-to-r from-blue-500 to-purple-500 rounded-full flex items-center justify-center">
+            <Bot size={16} className="text-white" />
           </div>
-          <div className="header-text">
-            <h3 className="bot-name">PDF Assistant</h3>
-            <span className="bot-status">
-              <div className="status-dot" />
-              Online
+          <div>
+            <h3 className="font-semibold text-slate-900">PDF Assistant</h3>
+            <span className="flex items-center space-x-1 text-xs text-green-600">
+              <div className="w-2 h-2 bg-green-500 rounded-full" />
+              <span>Online</span>
             </span>
           </div>
         </div>
         
-        <div className="header-actions">
+        <div className="flex items-center space-x-2">
           <button 
-            className="header-button"
+            className="w-8 h-8 bg-slate-100 hover:bg-slate-200 rounded-lg flex items-center justify-center transition-colors"
             onClick={() => setIsMinimized(!isMinimized)}
             title={isMinimized ? 'Expand' : 'Minimize'}
           >
-            <Minimize2 size={16} />
+            <Minimize2 size={16} className="text-slate-600" />
           </button>
           <button 
-            className="header-button"
+            className="w-8 h-8 bg-slate-100 hover:bg-slate-200 rounded-lg flex items-center justify-center transition-colors"
             onClick={onToggle}
             title="Close chat"
           >
-            <X size={16} />
+            <X size={16} className="text-slate-600" />
           </button>
         </div>
       </div>
@@ -174,39 +174,48 @@ What specific aspect would you like help with?`;
       <AnimatePresence>
         {!isMinimized && (
           <motion.div
-            className="chatbot-body"
+            className="flex-1 flex flex-col"
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: 'auto', opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
             transition={{ duration: 0.3 }}
           >
-            <div className="messages-container">
+            <div className="flex-1 p-4 space-y-4 overflow-y-auto max-h-64">
               {messages.map((message) => (
                 <motion.div
                   key={message.id}
-                  className={`message ${message.type}`}
+                  className={`flex ${message.type === 'user' ? 'justify-end' : 'justify-start'} space-x-2`}
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.3 }}
                 >
-                  <div className="message-avatar">
-                    {message.type === 'bot' ? (
-                      <Bot size={14} />
-                    ) : (
-                      <User size={14} />
-                    )}
-                  </div>
-                  <div className="message-content">
-                    <div className="message-bubble">
+                  {message.type === 'bot' && (
+                    <div className="w-6 h-6 bg-gradient-to-r from-blue-500 to-purple-500 rounded-full flex items-center justify-center flex-shrink-0">
+                      <Bot size={14} className="text-white" />
+                    </div>
+                  )}
+                  <div className="flex flex-col max-w-xs">
+                    <div className={`px-3 py-2 rounded-lg ${
+                      message.type === 'user' 
+                        ? 'bg-blue-500 text-white ml-auto' 
+                        : 'bg-slate-100 text-slate-900'
+                    }`}>
                       {message.content}
                     </div>
-                    <div className="message-time">
+                    <div className={`text-xs text-slate-500 mt-1 ${
+                      message.type === 'user' ? 'text-right' : 'text-left'
+                    }`}>
                       {message.timestamp.toLocaleTimeString([], { 
                         hour: '2-digit', 
                         minute: '2-digit' 
                       })}
                     </div>
                   </div>
+                  {message.type === 'user' && (
+                    <div className="w-6 h-6 bg-slate-300 rounded-full flex items-center justify-center flex-shrink-0">
+                      <User size={14} className="text-slate-600" />
+                    </div>
+                  )}
                 </motion.div>
               ))}
               
@@ -214,21 +223,21 @@ What specific aspect would you like help with?`;
               <AnimatePresence>
                 {isTyping && (
                   <motion.div
-                    className="message bot typing"
+                    className="flex justify-start typing"
                     initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -10 }}
                     transition={{ duration: 0.3 }}
                   >
-                    <div className="message-avatar">
-                      <Bot size={14} />
+                    <div className="w-6 h-6 bg-gradient-to-r from-blue-500 to-purple-500 rounded-full flex items-center justify-center flex-shrink-0">
+                      <Bot size={14} className="text-white" />
                     </div>
-                    <div className="message-content">
-                      <div className="message-bubble typing-bubble">
-                        <div className="typing-dots">
-                          <span></span>
-                          <span></span>
-                          <span></span>
+                    <div className="flex flex-col max-w-xs">
+                      <div className="px-3 py-2 rounded-lg bg-slate-100 text-slate-900">
+                        <div className="flex space-x-1">
+                          <div className="w-2 h-2 bg-slate-400 rounded-full animate-bounce" style={{animationDelay: '0ms'}}></div>
+                          <div className="w-2 h-2 bg-slate-400 rounded-full animate-bounce" style={{animationDelay: '150ms'}}></div>
+                          <div className="w-2 h-2 bg-slate-400 rounded-full animate-bounce" style={{animationDelay: '300ms'}}></div>
                         </div>
                       </div>
                     </div>
@@ -241,16 +250,16 @@ What specific aspect would you like help with?`;
 
             {/* Quick Questions */}
             {messages.length === 1 && (
-              <div className="quick-questions">
-                <div className="quick-questions-label">
+              <div className="px-4 pb-2">
+                <div className="flex items-center space-x-1 text-xs text-slate-500 mb-2">
                   <Sparkles size={12} />
-                  Quick questions:
+                  <span>Quick questions:</span>
                 </div>
-                <div className="quick-questions-grid">
+                <div className="grid grid-cols-1 gap-2">
                   {quickQuestions.map((question, index) => (
                     <button
                       key={index}
-                      className="quick-question-button"
+                      className="text-left text-xs p-2 bg-slate-50 hover:bg-slate-100 rounded-lg text-slate-700 transition-colors"
                       onClick={() => handleQuickQuestion(question)}
                     >
                       {question}
@@ -261,28 +270,32 @@ What specific aspect would you like help with?`;
             )}
 
             {/* Input Area */}
-            <div className="chatbot-input">
-              <div className="input-container">
+            <div className="p-4 border-t border-slate-200">
+              <div className="flex space-x-2">
                 <textarea
                   ref={inputRef}
                   value={inputValue}
                   onChange={(e) => setInputValue(e.target.value)}
                   onKeyPress={handleKeyPress}
                   placeholder="Ask me anything about this document..."
-                  className="message-input"
+                  className="flex-1 px-3 py-2 border border-slate-300 rounded-lg resize-none focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
                   rows={1}
                   disabled={isTyping}
                 />
                 <button
-                  className="send-button"
+                  className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
+                    !inputValue.trim() || isTyping
+                      ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                      : 'bg-blue-500 hover:bg-blue-600 text-white'
+                  }`}
                   onClick={handleSendMessage}
                   disabled={!inputValue.trim() || isTyping}
                   title="Send message"
                 >
                   {isTyping ? (
-                    <Loader2 size={16} className="spinning" />
+                    <Loader2 size={14} className="animate-spin" />
                   ) : (
-                    <Send size={16} />
+                    <Send size={14} />
                   )}
                 </button>
               </div>
