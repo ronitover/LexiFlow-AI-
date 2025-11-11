@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { authAPI, pdfAPI } from '../services/api';
 import AsyncUpload from './AsyncUpload';
+import Profile from './Profile';
 // Using Tailwind CSS for styling
 
 const Dashboard = () => {
@@ -26,6 +27,7 @@ const Dashboard = () => {
   const [pdfs, setPdfs] = useState([]);
   const [uploading, setUploading] = useState(false);
   const [showAsyncUpload, setShowAsyncUpload] = useState(false);
+  const [showProfile, setShowProfile] = useState(false);
 
   const gradients = React.useMemo(() => [
     'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
@@ -75,7 +77,8 @@ const Dashboard = () => {
       setPdfs(formattedDocs);
     } catch (error) {
       console.error('Failed to fetch documents:', error);
-      if (error.status === 401) {
+      const status = error?.response?.status || error?.status;
+      if (status === 401) {
         authAPI.logout();
         navigate('/login');
       }
@@ -97,7 +100,8 @@ const Dashboard = () => {
         await fetchDocuments();
       } catch (error) {
         console.error('Failed to fetch data:', error);
-        if (error.status === 401) {
+        const status = error?.response?.status || error?.status;
+        if (status === 401) {
           authAPI.logout();
           navigate('/login');
         }
@@ -173,6 +177,8 @@ const Dashboard = () => {
     }
   };
 
+
+
   const handleDownloadPdf = async (pdfId) => {
     try {
       console.log('Downloading PDF:', pdfId);
@@ -196,7 +202,7 @@ const Dashboard = () => {
                   <FileText size={24} className="text-white" />
                 </div>
                 <div className="flex flex-col">
-                  <span className="text-xl font-bold text-slate-900">AI PDF Reader</span>
+                  <span className="text-xl font-bold text-slate-900">LexiFlow AI</span>
                   <span className="text-sm text-slate-500">Professional Document Processing</span>
                 </div>
               </div>
@@ -219,7 +225,7 @@ const Dashboard = () => {
               
               <button 
                 className="flex items-center space-x-2 px-4 py-2 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors duration-200"
-                onClick={handleLogout}
+                onClick={() => setShowProfile(true)}
               >
                 <User size={18} className="text-slate-600" />
                 <span className="text-slate-700 font-medium">Account</span>
@@ -483,6 +489,16 @@ const Dashboard = () => {
           }}
         />
       )}
+
+      {/* Profile Modal */}
+      {showProfile && (
+        <Profile
+          isOpen={showProfile}
+          onClose={() => setShowProfile(false)}
+          onLogout={handleLogout}
+        />
+      )}
+
     </div>
   );
 };

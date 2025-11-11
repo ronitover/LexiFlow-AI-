@@ -1,7 +1,7 @@
 # Core FastAPI dependencies
-fastapi==0.110.0
+fastapi==0.114.0
 uvicorn[standard]==0.27.1
-pydantic==2.6.1
+pydantic==2.12.3
 pydantic-settings==2.2.1
 
 # Authentication & Security
@@ -25,8 +25,9 @@ python-dotenv==1.0.1
 
 # Additional dependencies for better compatibility
 aiofiles==23.2.1
-httpx==0.27.0
+httpx==0.28.1
 psutil==5.9.8
+anyio==4.11.0
 
 # Multi-format document processing
 python-docx==1.1.0
@@ -36,6 +37,9 @@ python-pptx==0.6.23
 # Enhanced OCR capabilities
 opencv-python==4.9.0.80
 langdetect==1.0.9
+
+# Google AI (Gemini) for chatbot
+google-genai==0.4.0
 
 # Development & Testing (optional - can be removed for production)
 # pytest==8.0.0

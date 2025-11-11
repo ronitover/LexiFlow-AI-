@@ -12,6 +12,8 @@ from dataclasses import dataclass, asdict
 
 from universal_document_processor import universal_processor
 from models import PDFPage
+from mongodb import MongoDB
+from ws_manager import ws_manager
 
 
 logger = logging.getLogger(__name__)
@@ -43,6 +45,7 @@ class ProcessingTask:
     completed_at: Optional[datetime] = None
     error_message: Optional[str] = None
     result_pages: Optional[List[PDFPage]] = None
+    original_file_hex: Optional[str] = None
     
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization"""
@@ -123,11 +126,22 @@ class AsyncDocumentProcessor:
             progress=0.0,
             current_step="Queued for processing",
             estimated_remaining=self._estimate_processing_time(len(file_bytes)),
-            created_at=datetime.utcnow()
+            created_at=datetime.utcnow(),
+            original_file_hex=file_bytes.hex()
         )
         
         # Store task
         self.tasks[task_id] = task
+        # Persist initial task state
+        try:
+            db = MongoDB.get_database()
+            db.processing_tasks.insert_one({
+                **task.to_dict(),
+                "status": task.status.value
+            })
+            await ws_manager.broadcast("stats", {"type": "tasks", "event": "queued"})
+        except Exception:
+            pass
         
         # Queue for processing
         await self.processing_queue.put((task_id, file_bytes))
@@ -238,6 +252,13 @@ class AsyncDocumentProcessor:
             task.estimated_remaining = 0
             
             logger.info(f"Completed processing of {task.filename} (task_id: {task_id})")
+            # Persist update
+            try:
+                db = MongoDB.get_database()
+                db.processing_tasks.update_one({"task_id": task.task_id}, {"$set": task.to_dict()}, upsert=True)
+                await ws_manager.broadcast("stats", {"type": "tasks", "event": "completed"})
+            except Exception:
+                pass
             
         except Exception as e:
             # Mark as failed
@@ -248,10 +269,17 @@ class AsyncDocumentProcessor:
             task.estimated_remaining = 0
             
             logger.error(f"Failed to process {task.filename} (task_id: {task_id}): {e}")
+            try:
+                db = MongoDB.get_database()
+                db.processing_tasks.update_one({"task_id": task.task_id}, {"$set": task.to_dict()}, upsert=True)
+                await ws_manager.broadcast("stats", {"type": "tasks", "event": "failed"})
+            except Exception:
+                pass
     
     async def _process_with_progress(self, task: ProcessingTask, file_bytes: bytes) -> List[PDFPage]:
         """Process document with progress updates"""
         total_steps = len(self.processing_steps)
+        pages = []  # Initialize pages variable
         
         for i, step in enumerate(self.processing_steps):
             # Check if cancelled
@@ -279,10 +307,20 @@ class AsyncDocumentProcessor:
                 await asyncio.sleep(0.2)
             elif i == 2:  # Extracting text and structure
                 # This is where the actual processing happens
+                # Map page progress to the 30%-90% interval of the overall progress
+                def page_progress(done: int, total: int, processor: str):
+                    try:
+                        frac = done / max(total, 1)
+                        task.progress = 30.0 + (frac * 60.0)
+                        task.current_step = f"Processing pages {done}/{total}"
+                    except Exception:
+                        pass
+
                 pages, _ = await universal_processor.process_document(
-                    file_bytes, 
-                    task.filename, 
-                    task.mime_type
+                    file_bytes,
+                    task.filename,
+                    task.mime_type,
+                    progress_cb=page_progress
                 )
                 await asyncio.sleep(0.5)  # Simulate additional processing
             elif i == 3:  # Processing images and tables

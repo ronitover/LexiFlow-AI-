@@ -4,8 +4,11 @@ Authentication routes for user registration, login, and profile management
 from fastapi import APIRouter, Depends, HTTPException, status
 from datetime import timedelta
 import sqlite3
+import logging
 
 from models import UserCreate, UserLogin, UserResponse, Token, MessageResponse
+
+logger = logging.getLogger(__name__)
 from auth import (
     get_password_hash,
     verify_password,

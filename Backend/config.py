@@ -26,6 +26,12 @@ class Settings(BaseSettings):
     # Environment
     ENVIRONMENT: str = "development"
     
+    # AI Services
+    GEMINI_API_KEY: str
+
+    # OCR
+    TESSERACT_PATH: str | None = None
+    
     @property
     def cors_origins_list(self) -> List[str]:
         """Parse CORS origins from comma-separated string"""

@@ -149,3 +149,70 @@ class ContentUpdateRequest(BaseModel):
     block_order: int
     new_content: str
 
+
+# Chatbot Models
+class ChatMessage(BaseModel):
+    """Single chat message"""
+    id: str
+    type: str  # 'user' or 'bot'
+    content: str
+    timestamp: datetime = Field(default_factory=datetime.utcnow)
+    
+    class Config:
+        json_encoders = {
+            datetime: lambda v: v.isoformat()
+        }
+
+
+class ChatRequest(BaseModel):
+    """Request to chat with PDF"""
+    document_id: str
+    message: str
+    chat_history: Optional[List[ChatMessage]] = []
+
+
+class ChatResponse(BaseModel):
+    """Response from PDF chat"""
+    message: ChatMessage
+    success: bool
+    error_message: Optional[str] = None
+
+
+class SummaryRequest(BaseModel):
+    """Request to summarize PDF"""
+    document_id: str
+
+
+class SummaryResponse(BaseModel):
+    """PDF summary response"""
+    document_id: str
+    summary: str
+    success: bool
+    error_message: Optional[str] = None
+
+
+class ChatInitRequest(BaseModel):
+    """Request to initialize chat with PDF"""
+    document_id: str
+
+
+class ChatInitResponse(BaseModel):
+    """Response after initializing chat with PDF"""
+    chat_session_id: str
+    success: bool
+    error_message: Optional[str] = None
+    welcome_message: Optional[str] = None
+
+
+class ChatSessionRequest(BaseModel):
+    """Request to chat with an active session"""
+    chat_session_id: str
+    message: str
+
+
+class ChatSessionResponse(BaseModel):
+    """Response from chat session"""
+    message: ChatMessage
+    success: bool
+    error_message: Optional[str] = None
+

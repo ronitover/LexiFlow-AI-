@@ -12,9 +12,14 @@ import io
 import os
 import psutil
 import json
+from pymongo.database import Database
 
 from database import get_db_connection
 from mongodb import MongoDB
+from async_processor import async_processor
+from request_logger import get_recent_requests
+from ws_manager import ws_manager
+from fastapi import WebSocket, WebSocketDisconnect
 
 router = APIRouter(prefix="/api/admin", tags=["Admin"])
 
@@ -192,6 +197,11 @@ async def update_user(
         query = f"UPDATE users SET {', '.join(update_fields)} WHERE id = ?"
         cursor.execute(query, params)
         
+        # Notify subscribers that users changed
+        try:
+            await ws_manager.broadcast("users", {"type": "user_updated", "user_id": user_id})
+        except Exception:
+            pass
         return {"message": "User updated successfully"}
         
     except HTTPException:
@@ -228,8 +238,12 @@ async def delete_user(
             WHERE id = ?
         """, (user_id,))
         
+        # Notify subscribers
+        try:
+            await ws_manager.broadcast("users", {"type": "user_banned", "user_id": user_id})
+        except Exception:
+            pass
         return {"message": "User deactivated successfully"}
-        
     except HTTPException:
         raise
     except Exception as e:
@@ -237,6 +251,75 @@ async def delete_user(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to delete user: {str(e)}"
         )
+
+
+@router.post("/users/{user_id}/ban")
+async def ban_user(
+    user_id: int,
+    admin_email: str = Depends(verify_admin_auth),
+    db: sqlite3.Connection = Depends(get_db_connection)
+):
+    """Ban a user (set is_active = 0)."""
+    try:
+        cursor = db.cursor()
+        cursor.execute("UPDATE users SET is_active = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (user_id,))
+        if cursor.rowcount == 0:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+        try:
+            await ws_manager.broadcast("users", {"type": "user_banned", "user_id": user_id})
+        except Exception:
+            pass
+        return {"message": "User banned"}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Failed to ban user: {str(e)}")
+
+
+@router.post("/users/{user_id}/unban")
+async def unban_user(
+    user_id: int,
+    admin_email: str = Depends(verify_admin_auth),
+    db: sqlite3.Connection = Depends(get_db_connection)
+):
+    """Unban a user (set is_active = 1)."""
+    try:
+        cursor = db.cursor()
+        cursor.execute("UPDATE users SET is_active = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (user_id,))
+        if cursor.rowcount == 0:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+        try:
+            await ws_manager.broadcast("users", {"type": "user_unbanned", "user_id": user_id})
+        except Exception:
+            pass
+        return {"message": "User unbanned"}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Failed to unban user: {str(e)}")
+
+
+@router.delete("/users/{user_id}/hard")
+async def hard_delete_user(
+    user_id: int,
+    admin_email: str = Depends(verify_admin_auth),
+    db: sqlite3.Connection = Depends(get_db_connection)
+):
+    """Permanently delete a user."""
+    try:
+        cursor = db.cursor()
+        cursor.execute("DELETE FROM users WHERE id = ?", (user_id,))
+        if cursor.rowcount == 0:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+        try:
+            await ws_manager.broadcast("users", {"type": "user_deleted", "user_id": user_id})
+        except Exception:
+            pass
+        return {"message": "User deleted"}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Failed to delete user: {str(e)}")
 
 
 # System Health Endpoints
@@ -331,26 +414,66 @@ async def get_server_health(admin_email: str = Depends(verify_admin_auth)):
 # Documents and Analytics Endpoints
 @router.get("/documents/stats")
 async def get_document_stats(
-    admin_email: str = Depends(verify_admin_auth),
-    db: sqlite3.Connection = Depends(get_db_connection)
+    admin_email: str = Depends(verify_admin_auth)
 ):
-    """Get document processing statistics"""
+    """Get real-time document processing statistics from MongoDB and async processor"""
     try:
-        # For now, return mock data since document tables aren't defined yet
-        # In a real implementation, you'd query your documents table
-        
-        cursor = db.cursor()
-        cursor.execute("SELECT COUNT(*) as user_count FROM users")
-        user_count = cursor.fetchone()['user_count']
-        
-        return {
-            "total_documents": user_count * 10,  # Mock calculation
-            "total_pages": user_count * 150,     # Mock calculation
-            "ocr_completed": user_count * 8,     # Mock calculation
-            "ocr_pending": 5,
-            "ocr_failed": 2,
-            "storage_used": f"{round(user_count * 0.5, 1)}GB"
+        db: Database = MongoDB.get_database()
+
+        total_documents = db.documents.count_documents({})
+
+        # Sum total_pages across all documents (may be large; use aggregation)
+        pipeline = [
+            {"$group": {"_id": None, "total_pages": {"$sum": {"$ifNull": ["$total_pages", 0]}}}}
+        ]
+        agg = list(db.documents.aggregate(pipeline))
+        total_pages = int(agg[0]["total_pages"]) if agg else 0
+
+        # Approximate storage by summing original_bytes lengths when available
+        size_bytes = 0
+        try:
+            for doc in db.documents.find({"metadata.original_bytes": {"$exists": True}}, {"metadata.original_bytes": 1}).limit(5000):
+                hex_str = doc.get("metadata", {}).get("original_bytes")
+                if isinstance(hex_str, str):
+                    size_bytes += len(hex_str) // 2  # 2 hex chars per byte
+        except Exception:
+            pass
+        storage_used_gb = round(size_bytes / (1024 ** 3), 2)
+        # human readable scaling
+        if size_bytes < 1024 * 1024:
+            storage_used_human = f"{round(size_bytes/1024, 2)}KB"
+        elif size_bytes < 1024 * 1024 * 1024:
+            storage_used_human = f"{round(size_bytes/(1024**2), 2)}MB"
+        else:
+            storage_used_human = f"{storage_used_gb}GB"
+
+        # OCR stats from persisted processing_tasks
+        try:
+            ocr_pending = db.processing_tasks.count_documents({"status": {"$in": ["queued", "processing"]}})
+            ocr_failed = db.processing_tasks.count_documents({"status": "failed"})
+            ocr_completed = db.processing_tasks.count_documents({"status": "completed"})
+        except Exception:
+            # Fallback to in-memory snapshot if needed
+            tasks = list(async_processor.tasks.values())
+            ocr_pending = sum(1 for t in tasks if t.status in ("queued", "processing"))
+            ocr_failed = sum(1 for t in tasks if t.status == "failed")
+            ocr_completed = sum(1 for t in tasks if t.status == "completed")
+
+        payload = {
+            "total_documents": int(total_documents),
+            "total_pages": int(total_pages),
+            "ocr_completed": int(ocr_completed),
+            "ocr_pending": int(ocr_pending),
+            "ocr_failed": int(ocr_failed),
+            "storage_used": storage_used_human,
+            "storage_used_bytes": int(size_bytes)
         }
+        # Broadcast to subscribers
+        try:
+            await ws_manager.broadcast("stats", {"type": "stats", **payload})
+        except Exception:
+            pass
+        return payload
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -363,26 +486,27 @@ async def get_logs(
     limit: int = Query(100, ge=1, le=1000),
     admin_email: str = Depends(verify_admin_auth)
 ):
-    """Get recent API logs"""
+    """Get recent API access logs from in-memory logger"""
     try:
-        # Mock log data - in production, you'd read from actual log files
-        logs = []
-        for i in range(min(limit, 20)):
-            logs.append({
-                "id": i + 1,
-                "method": ["GET", "POST", "PUT", "DELETE"][i % 4],
-                "endpoint": ["/api/auth/login", "/api/documents", "/api/upload", "/api/health"][i % 4],
-                "status": [200, 201, 400, 500][i % 4],
-                "timestamp": (datetime.now() - timedelta(minutes=i*5)).isoformat(),
-                "ip": f"192.168.1.{100 + (i % 10)}"
-            })
-        
-        return logs
+        return get_recent_requests(limit)
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to fetch logs: {str(e)}"
         )
+
+
+# WebSocket endpoint for real-time updates
+@router.websocket("/ws")
+async def admin_ws(websocket: WebSocket, stream: str):
+    """WebSocket for admin streams: logs | health | stats | users"""
+    await ws_manager.connect(websocket, stream)
+    try:
+        while True:
+            # Keep the connection alive; we don't expect client messages
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        await ws_manager.disconnect(websocket, stream)
 
 
 @router.get("/config")

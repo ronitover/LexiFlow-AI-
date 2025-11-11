@@ -241,6 +241,55 @@ export const pdfAPI = {
       throw error.response?.data || error;
     }
   },
+
+  // Chatbot functionality
+  initializeChatSession: async (documentId) => {
+    try {
+      const response = await api.post('/pdf/chat/init', {
+        document_id: documentId,
+      });
+      return response.data;
+    } catch (error) {
+      throw error.response?.data || error;
+    }
+  },
+
+  chatWithSession: async (sessionId, message) => {
+    try {
+      const response = await api.post('/pdf/chat/session', {
+        chat_session_id: sessionId,
+        message: message,
+      });
+      return response.data;
+    } catch (error) {
+      throw error.response?.data || error;
+    }
+  },
+
+  // Legacy method for backward compatibility
+  chatWithPDF: async (documentId, message, chatHistory = []) => {
+    try {
+      const response = await api.post('/pdf/chat', {
+        document_id: documentId,
+        message: message,
+        chat_history: chatHistory,
+      });
+      return response.data;
+    } catch (error) {
+      throw error.response?.data || error;
+    }
+  },
+
+  summarizeDocument: async (documentId) => {
+    try {
+      const response = await api.post('/pdf/summarize', {
+        document_id: documentId,
+      });
+      return response.data;
+    } catch (error) {
+      throw error.response?.data || error;
+    }
+  },
 };
 
 export default api;

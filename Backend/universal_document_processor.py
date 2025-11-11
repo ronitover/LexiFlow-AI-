@@ -2,7 +2,7 @@
 Universal Document Processor
 Handles multiple document formats by routing to appropriate processors
 """
-from typing import List, Dict, Any, Tuple, Optional
+from typing import List, Dict, Any, Tuple, Optional, Callable
 import logging
 from pathlib import Path
 
@@ -94,7 +94,7 @@ class UniversalDocumentProcessor:
         return None
     
     @performance_optimizer.monitor_performance("document_processing")
-    async def process_document(self, file_bytes: bytes, filename: str, mime_type: str) -> Tuple[List[PDFPage], int]:
+    async def process_document(self, file_bytes: bytes, filename: str, mime_type: str, progress_cb: Optional[Callable[[int, int, str], None]] = None) -> Tuple[List[PDFPage], int]:
         """
         Process document using the appropriate processor with error handling and optimization
         
@@ -131,7 +131,12 @@ class UniversalDocumentProcessor:
             
             # Process with optimization
             async def process_task():
-                return await processor.extract_content(file_bytes, filename)
+                # Pass progress callback to processor if supported
+                try:
+                    return await processor.extract_content(file_bytes, filename, progress_cb=progress_cb)  # type: ignore[arg-type]
+                except TypeError:
+                    # Backwards compatibility for processors without progress_cb
+                    return await processor.extract_content(file_bytes, filename)
             
             result = await performance_optimizer.optimize_processing(process_task)
             

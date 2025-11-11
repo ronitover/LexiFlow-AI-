@@ -51,9 +51,14 @@ const AsyncUpload = ({ onClose, onSuccess }) => {
           }
           
         } catch (error) {
-          console.error('Failed to get processing status:', error);
-          setError('Failed to get processing status');
-          setStatus('failed');
+          // Be tolerant to transient errors during polling; keep polling unless unauthorized
+          if (error?.response?.status === 401 || error?.response?.status === 403) {
+            setError('Not authorized');
+            setStatus('failed');
+            return;
+          }
+          // For 404 or network hiccups, do nothing and continue polling
+          return;
         }
       }, 1000); // Poll every second
     }

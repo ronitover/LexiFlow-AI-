@@ -9,27 +9,18 @@ import {
   Search, 
   Bookmark, 
   MessageSquare, 
-  Volume2, 
-  Play, 
-  Pause, 
-  SkipBack, 
-  SkipForward,
   Type,
   Minus,
   Plus,
-  Focus,
+  Target,
   Loader2,
   ChevronLeft,
   ChevronRight,
   MessageCircle,
   X,
-  Eye,
-  Target,
-  Zap,
-  Settings,
-  RotateCcw,
-  Play as PlayIcon,
-  Pause as PauseIcon
+  BarChart,
+  Grid,
+  Image
 } from 'lucide-react';
 import PDFChatbot from './PDFChatbot';
 import { pdfAPI } from '../services/api';
@@ -62,14 +53,9 @@ const Reader = () => {
   const [searchResults, setSearchResults] = useState([]);
   const [currentSearchIndex, setCurrentSearchIndex] = useState(0);
   const [showSearchPopup, setShowSearchPopup] = useState(false);
-  const [ttsPlaying, setTtsPlaying] = useState(false);
   const [backgroundTheme, setBackgroundTheme] = useState('default'); // default, beige, sepia, dark-blue, mint
   const [fontFamily, setFontFamily] = useState('default'); // default, dyslexic, serif, mono
-  const [focusMode, setFocusMode] = useState(false);
-  const [focusHighlightType, setFocusHighlightType] = useState('line'); // line, paragraph, sentence
-  const [focusProgress, setFocusProgress] = useState(0);
-  const [autoScroll, setAutoScroll] = useState(false);
-  const [readingSpeed, setReadingSpeed] = useState(200); // words per minute
+  
   const [fontSize, setFontSize] = useState(16);
   const [theme, setTheme] = useState('light');
   const [showThemeMenu, setShowThemeMenu] = useState(false);
@@ -77,16 +63,19 @@ const Reader = () => {
   const [chatbotOpen, setChatbotOpen] = useState(false);
   const [documentData, setDocumentData] = useState(null);
   const [loadingDocument, setLoadingDocument] = useState(true);
-  const [ttsWordIndex, setTtsWordIndex] = useState(null);
-  const [ttsParagraphIndex, setTtsParagraphIndex] = useState(null);
-  const [ttsSupported, setTtsSupported] = useState(true);
-  const [ttsCurrentUtterance, setTtsCurrentUtterance] = useState(null);
-  const [ttsTotalWords, setTtsTotalWords] = useState(0);
-  const [ttsCurrentBlockIndex, setTtsCurrentBlockIndex] = useState(0);
   const [selectedWord, setSelectedWord] = useState(null);
   const [wordSynonyms, setWordSynonyms] = useState(null);
   const [synonymPopupPosition, setSynonymPopupPosition] = useState({ x: 0, y: 0 });
   const [loadingSynonyms, setLoadingSynonyms] = useState(false);
+  
+  // Focus mode states
+  const [focusMode, setFocusMode] = useState(false);
+  const [focusedLineIndex, setFocusedLineIndex] = useState(0);
+  const [focusSettings, setFocusSettings] = useState({
+    linesAtTime: 1, // 1, 2, or 'paragraph'
+    blurIntensity: 2,
+    dimIntensity: 0.3
+  });
 
   // Fetch document data from backend
   useEffect(() => {
@@ -131,49 +120,7 @@ const Reader = () => {
     return cleanText.split(/\s+/).filter(w => w.length > 0).length;
   }, []);
 
-  // Helper function to add word-level spans for TTS highlighting
-  const addTTSWordSpans = useCallback((htmlText, blockIndex) => {
-    if (!htmlText || typeof htmlText !== 'string') return htmlText;
-    
-    // Check if this block is being read
-    const isBeingRead = ttsParagraphIndex === blockIndex && ttsPlaying;
-    
-    
-    if (!isBeingRead) {
-      // For non-TTS blocks, return HTML as-is to preserve search highlights
-      return htmlText;
-    }
-    
-    // This block is being read - wrap words with spans
-    // First, extract text content and preserve HTML structure
-    let wordCount = 0;
-    let result = htmlText;
-    
-    // Process text nodes only, avoiding HTML tags
-    result = result.replace(/>([^<]+)</g, (match, textContent) => {
-      // Process only the text content between tags
-      const processedText = textContent.replace(/([^\s]+)(\s*)/g, (wordMatch, word, space) => {
-        const currentWordIndex = wordCount++;
-        const isCurrentWord = currentWordIndex === ttsWordIndex;
-        const className = isCurrentWord ? 'tts-word-highlight' : 'tts-word';
-        return `<span class="${className}" data-word-index="${currentWordIndex}">${word}</span>${space}`;
-      });
-      return `>${processedText}<`;
-    });
-    
-    // Also handle text at the beginning or end of the string
-    result = result.replace(/^([^<]+)/, (match, textContent) => {
-      const processedText = textContent.replace(/([^\s]+)(\s*)/g, (wordMatch, word, space) => {
-        const currentWordIndex = wordCount++;
-        const isCurrentWord = currentWordIndex === ttsWordIndex;
-        const className = isCurrentWord ? 'tts-word-highlight' : 'tts-word';
-        return `<span class="${className}" data-word-index="${currentWordIndex}">${word}</span>${space}`;
-      });
-      return processedText;
-    });
-    
-    return result;
-  }, [ttsParagraphIndex, ttsWordIndex, ttsPlaying]);
+
 
   const performSearch = useCallback(() => {
     if (!searchQuery.trim() || !pdfContent?.length) {
@@ -335,50 +282,124 @@ const Reader = () => {
     }
   }, [currentSearchIndex, searchResults, currentPage]);
 
-  // Auto-scroll functionality for focus mode
-  useEffect(() => {
-    let interval;
-    if (autoScroll && focusMode) {
-      const scrollInterval = focusHighlightType === 'line' ? 3000 : 
-                           focusHighlightType === 'sentence' ? 5000 : 8000;
-      
-      interval = setInterval(() => {
-        setFocusProgress(prev => {
-          const newProgress = prev + 0.05;
-          if (newProgress >= 1) {
-            // Move to next page or stop
-            if (currentPage < pdfData.pages) {
-              setCurrentPage(currentPage + 1);
-              return 0;
-            } else {
-              setAutoScroll(false);
-              return 1;
-            }
-          }
-          return newProgress;
-        });
-        
-        // Also scroll the content to keep the focused content in view
-        const focusedElements = document.querySelectorAll('.focus-active');
-        if (focusedElements.length > 0) {
-          focusedElements[0].scrollIntoView({ 
+  // Derived state - moved before focus handlers to avoid initialization errors
+  const currentPageData = pdfContent[currentPage - 1];
+  const hasContent = currentPageData?.content_blocks && currentPageData.content_blocks.length > 0;
+  const canShowReflow = viewMode === 'reflow' && hasContent;
+  const needsOcr = viewMode === 'reflow' && !hasContent;
+
+  // Helpers used by Focus Mode and rendering to normalize ordering across processors/OCR
+  const getBlockOrder = useCallback((block) => {
+    if (!block) return 0;
+    if (typeof block.order === 'number') return block.order;
+    if (typeof block.reading_order === 'number') return block.reading_order;
+    return 0;
+  }, []);
+  const isTextLikeBlock = useCallback((block) => {
+    if (!block) return false;
+    const type = block.type;
+    const ctype = block.content_type;
+    const textTypes = ['paragraph', 'text', 'heading', 'header'];
+    return textTypes.includes(type) || textTypes.includes(ctype);
+  }, []);
+
+  // Utilities to support one-line-at-a-time focus like Audio Reader
+  const cleanHtmlToText = useCallback((html) => {
+    if (!html || typeof html !== 'string') return '';
+    return html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  }, []);
+
+  const splitIntoSentences = useCallback((text) => {
+    if (!text) return [];
+    return text
+      .split(/[.!?]+/)
+      .map(s => s.trim())
+      .filter(s => s.length > 0);
+  }, []);
+
+  // Build index of focusable lines (sentences) across the page when Focus Mode is active
+  const focusLineIndex = useMemo(() => {
+    if (!focusMode || !currentPageData?.content_blocks) {
+      return { total: 0, byOrder: {} };
+    }
+    const textBlocks = (currentPageData.content_blocks || [])
+      .filter(b => isTextLikeBlock(b))
+      .sort((a, b) => getBlockOrder(a) - getBlockOrder(b));
+
+    const byOrder = {};
+    let cursor = 0;
+    for (const block of textBlocks) {
+      const plain = cleanHtmlToText(block.content || block.text || '');
+      const sentences = splitIntoSentences(plain);
+      const count = Math.max(1, sentences.length);
+      const order = getBlockOrder(block);
+      byOrder[order] = { start: cursor, count };
+      cursor += count;
+    }
+    return { total: cursor, byOrder };
+  }, [focusMode, currentPageData, isTextLikeBlock, getBlockOrder, cleanHtmlToText, splitIntoSentences]);
+
+  // Focus mode handlers
+  const handleFocusModeToggle = useCallback(() => {
+    // Focus mode works only in reflow view with extracted content
+    if (!focusMode) {
+      if (!hasContent) {
+        // No reflow content yet; keep original view and do not enable
+        // You can replace alert with a toast if desired
+        alert('Focus mode requires reflow text. Please wait for OCR or switch to a processed page.');
+        return;
+      }
+      if (viewMode !== 'reflow') {
+        setViewMode('reflow');
+      }
+      setFocusedLineIndex(0);
+      setFocusMode(true);
+    } else {
+      setFocusMode(false);
+    }
+  }, [focusMode, hasContent, viewMode]);
+
+  const handleFocusNext = useCallback(() => {
+    if (!focusMode) return;
+    const totalLines = focusLineIndex.total;
+    if (totalLines <= 0) return;
+    const step = 1; // sentence-by-sentence
+    setFocusedLineIndex(prev => {
+      const newIndex = Math.min(totalLines - 1, prev + step);
+      // Auto-scroll to focused element
+      setTimeout(() => {
+        const focusedElement = document.querySelector('.focus-active');
+        if (focusedElement) {
+          focusedElement.scrollIntoView({ 
             behavior: 'smooth', 
             block: 'center',
             inline: 'nearest'
           });
         }
-      }, scrollInterval / 20); // Smooth progress updates
-    }
-    
-    return () => {
-      if (interval) clearInterval(interval);
-    };
-  }, [autoScroll, focusMode, readingSpeed, focusHighlightType, currentPage, pdfData.pages]);
+      }, 100);
+      return newIndex;
+    });
+  }, [focusMode, focusLineIndex.total]);
 
-  // Reset focus progress when page changes
-  useEffect(() => {
-    setFocusProgress(0);
-  }, [currentPage]);
+  const handleFocusPrevious = useCallback(() => {
+    if (!focusMode) return;
+    const step = 1;
+    setFocusedLineIndex(prev => {
+      const newIndex = Math.max(0, prev - step);
+      // Auto-scroll to focused element
+      setTimeout(() => {
+        const focusedElement = document.querySelector('.focus-active');
+        if (focusedElement) {
+          focusedElement.scrollIntoView({ 
+            behavior: 'smooth', 
+            block: 'center',
+            inline: 'nearest'
+          });
+        }
+      }, 100);
+      return newIndex;
+    });
+  }, [focusMode]);
 
   // Keyboard navigation
   useEffect(() => {
@@ -389,14 +410,24 @@ const Reader = () => {
         case 'PageUp':
         case 'k':
         case 'K':
-          e.preventDefault();
-          setCurrentPage(prev => Math.max(1, prev - 1));
+          if (focusMode) {
+            e.preventDefault();
+            handleFocusPrevious();
+          } else {
+            e.preventDefault();
+            setCurrentPage(prev => Math.max(1, prev - 1));
+          }
           break;
         case 'PageDown':
         case 'j':
         case 'J':
-          e.preventDefault();
-          setCurrentPage(prev => Math.min(pdfData.pages, prev + 1));
+          if (focusMode) {
+            e.preventDefault();
+            handleFocusNext();
+          } else {
+            e.preventDefault();
+            setCurrentPage(prev => Math.min(pdfData.pages, prev + 1));
+          }
           break;
         case '/':
           e.preventDefault();
@@ -410,17 +441,25 @@ const Reader = () => {
           if (floatingSearchOpen && searchResults.length > 0) {
             e.preventDefault();
             goToPrevResult();
+          } else if (focusMode) {
+            e.preventDefault();
+            handleFocusPrevious();
           }
           break;
         case 'ArrowDown':
           if (floatingSearchOpen && searchResults.length > 0) {
             e.preventDefault();
             goToNextResult();
+          } else if (focusMode) {
+            e.preventDefault();
+            handleFocusNext();
           }
           break;
         case 'Escape':
           e.preventDefault();
-          if (e.ctrlKey || e.metaKey) {
+          if (focusMode) {
+            setFocusMode(false);
+          } else if (e.ctrlKey || e.metaKey) {
             // Ctrl+Escape or Cmd+Escape: Clear highlights
             setSearchResults([]);
             setCurrentSearchIndex(0);
@@ -440,7 +479,7 @@ const Reader = () => {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [pdfData.pages]);
+  }, [pdfData.pages, floatingSearchOpen, searchResults.length, focusMode, goToNextResult, goToPrevResult, handleFocusNext, handleFocusPrevious]);
 
   const handleBack = useCallback(() => {
     navigate('/dashboard');
@@ -560,424 +599,12 @@ const Reader = () => {
     };
   }, [fetchSynonyms]);
 
-  const currentPageData = pdfContent[currentPage - 1];
-  const hasContent = currentPageData?.content_blocks && currentPageData.content_blocks.length > 0;
-  const canShowReflow = viewMode === 'reflow' && hasContent;
-  const needsOcr = viewMode === 'reflow' && !hasContent;
 
-  // TTS Functionality with word-by-word highlighting
-  const handleTTSToggle = useCallback(() => {
-    // Check browser support
-    if (!('speechSynthesis' in window)) {
-      console.error('Text-to-speech is not supported in this browser');
-      setTtsSupported(false);
-      return;
-    }
 
-    if (ttsPlaying) {
-      // Stop speech
-      window.speechSynthesis.cancel();
-      setTtsPlaying(false);
-      setTtsWordIndex(null);
-      setTtsParagraphIndex(null);
-    } else {
-      // Start speech
-      if (currentPageData?.content_blocks) {
-        const textBlocks = currentPageData.content_blocks
-          .filter(block => block.type === 'paragraph' || block.type === 'text' || block.type === 'heading' || block.type === 'table')
-          .sort((a, b) => a.order - b.order);
-        
-        // Process text blocks consistently
-        const processedBlocks = textBlocks.map(block => {
-          let cleanText = block.content;
-          if (block.type === 'table') {
-            // Convert table HTML to readable text
-            cleanText = block.content
-              .replace(/<table>/g, 'Table: ')
-              .replace(/<\/table>/g, '. End of table.')
-              .replace(/<tr>/g, 'Row: ')
-              .replace(/<\/tr>/g, '. ')
-              .replace(/<th>/g, 'Header: ')
-              .replace(/<\/th>/g, '. ')
-              .replace(/<td>/g, '')
-              .replace(/<\/td>/g, '. ')
-              .replace(/\s+/g, ' ')
-              .trim();
-          } else {
-            // Remove HTML tags from other content types
-            cleanText = block.content.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-          }
-          return {
-            ...block,
-            cleanText,
-            wordCount: countWords(cleanText)
-          };
-        });
-        
-        const fullText = processedBlocks.map(block => block.cleanText).join('. ');
-        
-        // Calculate word offsets for each block
-        const blockWordOffsets = [0];
-        for (let i = 0; i < processedBlocks.length; i++) {
-          blockWordOffsets.push(blockWordOffsets[i] + processedBlocks[i].wordCount);
-        }
-        
-        const utterance = new SpeechSynthesisUtterance(fullText);
-        utterance.rate = 0.9;
-        utterance.pitch = 1;
-        utterance.volume = 1;
-        
-        // Add error handling
-        utterance.onerror = (event) => {
-          console.error('TTS Error:', event.error);
-          setTtsPlaying(false);
-          setTtsWordIndex(null);
-          setTtsParagraphIndex(null);
-        };
-        
-        // Check if onboundary is supported
-        let boundarySupported = false;
-        
-        utterance.onboundary = (event) => {
-          boundarySupported = true;
-          if (event.name === 'word') {
-            // Get the text before the boundary
-            const beforeBoundary = fullText.substring(0, event.charIndex);
-            
-            // Count words using the same logic as countWords function
-            const words = beforeBoundary.replace(/\s+/g, ' ').trim().split(/\s+/).filter(w => w.length > 0);
-            const globalWordIndex = words.length - 1;
-            
-            // Find which block this word is in
-            let paraIndex = 0;
-            for (let i = 0; i < blockWordOffsets.length - 1; i++) {
-              if (globalWordIndex < blockWordOffsets[i + 1]) {
-                paraIndex = i;
-                break;
-              }
-            }
-            
-            // Calculate word index within the current block
-            const localWordIndex = globalWordIndex - blockWordOffsets[paraIndex];
-            
-            
-            setTtsParagraphIndex(processedBlocks[paraIndex]?.order || paraIndex);
-            setTtsWordIndex(localWordIndex);
-            
-            // Scroll the highlighted word into view after a short delay
-            setTimeout(() => {
-              const highlightedElements = document.querySelectorAll('.tts-word-highlight');
-              if (highlightedElements.length > 0) {
-                highlightedElements[0].scrollIntoView({ 
-                  behavior: 'smooth', 
-                  block: 'center',
-                  inline: 'nearest'
-                });
-              }
-            }, 50);
-          }
-        };
-        
-        utterance.onstart = () => {
-          setTtsPlaying(true);
-          
-          // If onboundary is not supported, show a warning
-          setTimeout(() => {
-            if (!boundarySupported) {
-              console.warn('Word highlighting not supported in this browser');
-              // Set a general highlighting state
-              setTtsParagraphIndex(0);
-              setTtsWordIndex(0);
-            }
-          }, 100);
-        };
-        
-        utterance.onend = () => {
-          setTtsPlaying(false);
-          setTtsWordIndex(null);
-          setTtsParagraphIndex(null);
-        };
-        
-        // Start with the first block
-        const firstBlock = processedBlocks[0];
-        setTtsCurrentBlockIndex(0);
-        setTtsParagraphIndex(firstBlock.order);
-        setTtsWordIndex(0);
-        
-        const firstUtterance = new SpeechSynthesisUtterance(firstBlock.cleanText);
-        firstUtterance.rate = 0.9;
-        firstUtterance.pitch = 1;
-        firstUtterance.volume = 1;
-        
-        firstUtterance.onboundary = (event) => {
-          if (event.name === 'word') {
-            const beforeBoundary = firstBlock.cleanText.substring(0, event.charIndex);
-            const words = beforeBoundary.replace(/\s+/g, ' ').trim().split(/\s+/).filter(w => w.length > 0);
-            setTtsWordIndex(words.length - 1);
-          }
-        };
-        
-        firstUtterance.onend = () => {
-          // Auto-advance to next block or stop
-          if (processedBlocks.length > 1) {
-            // Move to next block and continue
-            const nextBlockIndex = 1;
-            setTtsCurrentBlockIndex(nextBlockIndex);
-            setTtsParagraphIndex(processedBlocks[nextBlockIndex].order);
-            setTtsWordIndex(0);
-            
-            // Start reading the next block
-            setTimeout(() => {
-              const nextBlock = processedBlocks[nextBlockIndex];
-              const nextUtterance = new SpeechSynthesisUtterance(nextBlock.cleanText);
-              nextUtterance.rate = 0.9;
-              nextUtterance.pitch = 1;
-              nextUtterance.volume = 1;
-              
-              nextUtterance.onboundary = (event) => {
-                if (event.name === 'word') {
-                  const beforeBoundary = nextBlock.cleanText.substring(0, event.charIndex);
-                  const words = beforeBoundary.replace(/\s+/g, ' ').trim().split(/\s+/).filter(w => w.length > 0);
-                  setTtsWordIndex(words.length - 1);
-                }
-              };
-              
-              nextUtterance.onend = () => {
-                setTtsPlaying(false);
-                setTtsWordIndex(null);
-                setTtsParagraphIndex(null);
-                setTtsCurrentBlockIndex(0);
-              };
-              
-              nextUtterance.onerror = (event) => {
-                console.error('TTS Error:', event.error);
-                setTtsPlaying(false);
-              };
-              
-              window.speechSynthesis.speak(nextUtterance);
-            }, 100);
-          } else {
-            setTtsPlaying(false);
-            setTtsWordIndex(null);
-            setTtsParagraphIndex(null);
-            setTtsCurrentBlockIndex(0);
-          }
-        };
-        
-        firstUtterance.onerror = (event) => {
-          console.error('TTS Error:', event.error);
-          setTtsPlaying(false);
-        };
-        
-        window.speechSynthesis.speak(firstUtterance);
-      }
-    }
-  }, [ttsPlaying, currentPageData, countWords]);
 
-  // TTS Skip Forward - Skip to next paragraph
-  const handleTTSSkipForward = useCallback(() => {
-    if (!ttsPlaying || !currentPageData?.content_blocks) return;
-    
-    const textBlocks = currentPageData.content_blocks
-      .filter(block => block.type === 'paragraph' || block.type === 'text' || block.type === 'heading' || block.type === 'table')
-      .sort((a, b) => a.order - b.order);
-    
-    if (ttsCurrentBlockIndex < textBlocks.length - 1) {
-      // Skip to next block
-      const nextBlockIndex = ttsCurrentBlockIndex + 1;
-      setTtsCurrentBlockIndex(nextBlockIndex);
-      setTtsParagraphIndex(textBlocks[nextBlockIndex].order);
-      setTtsWordIndex(0);
-      
-      // Cancel current speech and start next block
-      window.speechSynthesis.cancel();
-      
-      // Start reading the next block
-      setTimeout(() => {
-        const nextBlock = textBlocks[nextBlockIndex];
-        const utterance = new SpeechSynthesisUtterance(nextBlock.content);
-        utterance.rate = 0.9;
-        utterance.pitch = 1;
-        utterance.volume = 1;
-        
-        utterance.onboundary = (event) => {
-          if (event.name === 'word') {
-            const beforeBoundary = nextBlock.content.substring(0, event.charIndex);
-            const words = beforeBoundary.replace(/\s+/g, ' ').trim().split(/\s+/).filter(w => w.length > 0);
-            setTtsWordIndex(words.length - 1);
-          }
-        };
-        
-        utterance.onend = () => {
-          // Auto-advance to next block or stop
-          if (nextBlockIndex < textBlocks.length - 1) {
-            // Move to next block
-            const nextNextBlockIndex = nextBlockIndex + 1;
-            setTtsCurrentBlockIndex(nextNextBlockIndex);
-            setTtsParagraphIndex(textBlocks[nextNextBlockIndex].order);
-            setTtsWordIndex(0);
-            
-            // Start reading the next block
-            setTimeout(() => {
-              const nextNextBlock = textBlocks[nextNextBlockIndex];
-              const nextNextUtterance = new SpeechSynthesisUtterance(nextNextBlock.content);
-              nextNextUtterance.rate = 0.9;
-              nextNextUtterance.pitch = 1;
-              nextNextUtterance.volume = 1;
-              
-              nextNextUtterance.onboundary = (event) => {
-                if (event.name === 'word') {
-                  const beforeBoundary = nextNextBlock.content.substring(0, event.charIndex);
-                  const words = beforeBoundary.replace(/\s+/g, ' ').trim().split(/\s+/).filter(w => w.length > 0);
-                  setTtsWordIndex(words.length - 1);
-                }
-              };
-              
-              nextNextUtterance.onend = () => {
-                setTtsPlaying(false);
-                setTtsWordIndex(null);
-                setTtsParagraphIndex(null);
-                setTtsCurrentBlockIndex(0);
-              };
-              
-              nextNextUtterance.onerror = (event) => {
-                console.error('TTS Error:', event.error);
-                setTtsPlaying(false);
-              };
-              
-              window.speechSynthesis.speak(nextNextUtterance);
-            }, 100);
-          } else {
-            setTtsPlaying(false);
-            setTtsWordIndex(null);
-            setTtsParagraphIndex(null);
-            setTtsCurrentBlockIndex(0);
-          }
-        };
-        
-        utterance.onerror = (event) => {
-          console.error('TTS Error:', event.error);
-          setTtsPlaying(false);
-        };
-        
-        window.speechSynthesis.speak(utterance);
-      }, 100);
-    } else {
-      // If at last block, go to next page
-      if (currentPage < pdfData.pages) {
-        setCurrentPage(currentPage + 1);
-        setTtsParagraphIndex(null);
-        setTtsWordIndex(null);
-        setTtsCurrentBlockIndex(0);
-        
-        window.speechSynthesis.cancel();
-        setTimeout(() => {
-          handleTTSToggle();
-        }, 100);
-      }
-    }
-  }, [ttsPlaying, ttsCurrentBlockIndex, currentPageData, currentPage, pdfData.pages, handleTTSToggle]);
-
-  // TTS Skip Backward - Skip to previous paragraph
-  const handleTTSSkipBackward = useCallback(() => {
-    if (!ttsPlaying || !currentPageData?.content_blocks) return;
-    
-    const textBlocks = currentPageData.content_blocks
-      .filter(block => block.type === 'paragraph' || block.type === 'text' || block.type === 'heading' || block.type === 'table')
-      .sort((a, b) => a.order - b.order);
-    
-    if (ttsCurrentBlockIndex > 0) {
-      // Skip to previous block
-      const prevBlockIndex = ttsCurrentBlockIndex - 1;
-      setTtsCurrentBlockIndex(prevBlockIndex);
-      setTtsParagraphIndex(textBlocks[prevBlockIndex].order);
-      setTtsWordIndex(0);
-      
-      // Cancel current speech and start previous block
-      window.speechSynthesis.cancel();
-      
-      // Start reading the previous block
-      setTimeout(() => {
-        const prevBlock = textBlocks[prevBlockIndex];
-        const utterance = new SpeechSynthesisUtterance(prevBlock.content);
-        utterance.rate = 0.9;
-        utterance.pitch = 1;
-        utterance.volume = 1;
-        
-        utterance.onboundary = (event) => {
-          if (event.name === 'word') {
-            const beforeBoundary = prevBlock.content.substring(0, event.charIndex);
-            const words = beforeBoundary.replace(/\s+/g, ' ').trim().split(/\s+/).filter(w => w.length > 0);
-            setTtsWordIndex(words.length - 1);
-          }
-        };
-        
-        utterance.onend = () => {
-          // Stop after reading the previous block
-          setTtsPlaying(false);
-          setTtsWordIndex(null);
-          setTtsParagraphIndex(null);
-          setTtsCurrentBlockIndex(0);
-        };
-        
-        utterance.onerror = (event) => {
-          console.error('TTS Error:', event.error);
-          setTtsPlaying(false);
-        };
-        
-        window.speechSynthesis.speak(utterance);
-      }, 100);
-    } else {
-      // If at first block, go to previous page
-      if (currentPage > 1) {
-        setCurrentPage(currentPage - 1);
-        setTtsParagraphIndex(null);
-        setTtsWordIndex(null);
-        setTtsCurrentBlockIndex(0);
-        
-        window.speechSynthesis.cancel();
-        setTimeout(() => {
-          handleTTSToggle();
-        }, 100);
-      }
-    }
-  }, [ttsPlaying, ttsCurrentBlockIndex, currentPageData, currentPage, handleTTSToggle]);
-
-  // TTS Keyboard shortcuts
-  useEffect(() => {
-    const handleTTSKeyDown = (e) => {
-      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
-      
-      switch (e.key) {
-        case 'ArrowLeft':
-          if (e.ctrlKey && ttsPlaying) {
-            e.preventDefault();
-            handleTTSSkipBackward();
-          }
-          break;
-        case 'ArrowRight':
-          if (e.ctrlKey && ttsPlaying) {
-            e.preventDefault();
-            handleTTSSkipForward();
-          }
-          break;
-        case ' ':
-          if (e.ctrlKey) {
-            e.preventDefault();
-            handleTTSToggle();
-          }
-          break;
-        default:
-          break;
-      }
-    };
-
-    window.addEventListener('keydown', handleTTSKeyDown);
-    return () => window.removeEventListener('keydown', handleTTSKeyDown);
-  }, [ttsPlaying, handleTTSToggle, handleTTSSkipBackward, handleTTSSkipForward]);
 
   return (
-    <div className={`reader ${theme} ${focusMode ? 'focus-mode' : ''}`}>
+    <div className={`reader ${theme}`}>
       <div className="reader-container">
         {/* Unified Header */}
         <header className="reader-header">
@@ -1034,6 +661,21 @@ const Reader = () => {
           </div>
 
           <div className="header-right">
+            {/* Audio Reader Button */}
+            <button 
+              className="audio-reader-button"
+              onClick={() => navigate(`/audio-reader/${id}`, {
+                state: {
+                  pdf: pdfData,
+                  documentData: documentData
+                }
+              })}
+              title="Open Audio Reader (Accessibility Mode)"
+            >
+              🎧
+              <span>Audio Reader</span>
+            </button>
+
             {/* Segmented Control for Original/Reflow */}
             <div className="mode-segmented-control">
               <button 
@@ -1157,56 +799,7 @@ const Reader = () => {
               )}
             </div>
 
-            {/* Focus Mode with Dropdown */}
-            <div className={`setting-dropdown ${focusMode ? 'focus-active' : ''}`}>
-              <button 
-                className={`setting-button ${focusMode ? 'active' : ''}`}
-                onClick={() => setFocusMode(!focusMode)}
-                title="Focus mode"
-              >
-                <Focus size={14} />
-                Focus
-              </button>
-              {focusMode && (
-                <div className="focus-controls-dropdown">
-                  <div className="focus-control-group">
-                    <label>Highlight Type:</label>
-                    <select 
-                      value={focusHighlightType} 
-                      onChange={(e) => setFocusHighlightType(e.target.value)}
-                      className="focus-select"
-                    >
-                      <option value="line">Line by Line</option>
-                      <option value="sentence">Sentence</option>
-                      <option value="paragraph">Paragraph</option>
-                    </select>
-                  </div>
-                  <div className="focus-control-group">
-                    <label>Auto-scroll:</label>
-                    <button 
-                      className={`focus-toggle ${autoScroll ? 'active' : ''}`}
-                      onClick={() => setAutoScroll(!autoScroll)}
-                    >
-                      {autoScroll ? <PauseIcon size={12} /> : <PlayIcon size={12} />}
-                    </button>
-                  </div>
-                  {autoScroll && (
-                    <div className="focus-control-group">
-                      <label>Speed (WPM):</label>
-                      <input 
-                        type="range" 
-                        min="100" 
-                        max="400" 
-                        value={readingSpeed}
-                        onChange={(e) => setReadingSpeed(parseInt(e.target.value))}
-                        className="speed-slider"
-                      />
-                      <span className="speed-value">{readingSpeed}</span>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
+
 
             <button 
               className={`setting-button ${theme === 'dark' ? 'active' : ''}`}
@@ -1214,6 +807,31 @@ const Reader = () => {
               title="Toggle dark mode"
             >
               {theme === 'dark' ? '☀️' : '🌙'}
+            </button>
+
+            <button 
+              className={`setting-button ${focusMode ? 'active' : ''}`}
+              onClick={handleFocusModeToggle}
+              title="Focus mode - line-by-line reading (Use arrow keys to navigate)"
+            >
+              <Target size={14} />
+              Focus
+            </button>
+
+            <button 
+              className="setting-button"
+              onClick={() => setRightDrawerOpen(!rightDrawerOpen)}
+              title="Toggle annotations"
+            >
+              <MessageSquare size={16} />
+            </button>
+            
+            <button 
+              className="setting-button"
+              onClick={() => setChatbotOpen(!chatbotOpen)}
+              title="AI Assistant"
+            >
+              <MessageCircle size={16} />
             </button>
           </div>
         </div>
@@ -1260,86 +878,40 @@ const Reader = () => {
           </AnimatePresence>
 
           {/* Content Area */}
-          <main className={`content-area theme-${backgroundTheme} font-${fontFamily}`}>
-            {/* Enhanced Focus Mode */}
+          <main className={`content-area theme-${backgroundTheme} font-${fontFamily} ${focusMode ? 'focus-mode-active' : ''}`}>
+            {/* Focus Mode Indicator */}
             {focusMode && (
-              <div className={`focus-overlay focus-${focusHighlightType}`}>
-                <div className="focus-dimmer focus-top"></div>
-                <div className="focus-highlight-area">
-                  <div className="focus-highlight-border"></div>
-                  <div className="focus-progress-indicator">
-                    <div className="progress-dots">
-                      {[...Array(6)].map((_, i) => (
-                        <div 
-                          key={i} 
-                          className={`progress-dot ${i <= Math.floor(focusProgress * 5) ? 'active' : ''}`}
-                        />
-                      ))}
-                    </div>
-                    <div className="progress-text">
-                      {focusHighlightType === 'line' ? 'Line Focus' : 
-                       focusHighlightType === 'sentence' ? 'Sentence Focus' : 'Paragraph Focus'}
-                    </div>
-                  </div>
-                  {autoScroll && (
-                    <div className="auto-scroll-indicator">
-                      <div className="scroll-icon">
-                        <Zap size={16} />
-                      </div>
-                      <div className="scroll-progress">
-                        <div 
-                          className="scroll-progress-bar" 
-                          style={{ width: `${focusProgress * 100}%` }}
-                        />
-                      </div>
-                    </div>
-                  )}
-                </div>
-                <div className="focus-dimmer focus-bottom"></div>
-                
-                {/* Focus Mode Controls Overlay */}
-                <div className="focus-controls-overlay">
-                  <button 
-                    className="focus-control-btn"
-                    onClick={() => setFocusProgress(Math.max(0, focusProgress - 0.1))}
-                    title="Previous section"
-                  >
-                    <ChevronLeft size={20} />
-                  </button>
-                  <button 
-                    className="focus-control-btn primary"
-                    onClick={() => setAutoScroll(!autoScroll)}
-                    title={autoScroll ? 'Pause auto-scroll' : 'Start auto-scroll'}
-                  >
-                    {autoScroll ? <PauseIcon size={20} /> : <PlayIcon size={20} />}
-                  </button>
-                  <button 
-                    className="focus-control-btn"
-                    onClick={() => setFocusProgress(Math.min(1, focusProgress + 0.1))}
-                    title="Next section"
-                  >
-                    <ChevronRight size={20} />
-                  </button>
-                  <button 
-                    className="focus-control-btn reset"
-                    onClick={() => {
-                      setFocusProgress(0);
-                      setAutoScroll(false);
-                    }}
-                    title="Reset focus"
-                  >
-                    <RotateCcw size={20} />
-                  </button>
-                  <button 
-                    className="focus-control-btn focus-toggle"
-                    onClick={() => setFocusMode(false)}
-                    title="Exit focus mode"
-                  >
-                    <Focus size={20} />
-                  </button>
-                </div>
-              </div>
+              <motion.div
+                className="focus-mode-indicator"
+                initial={{ opacity: 0, y: -20 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -20 }}
+                style={{
+                  position: 'fixed',
+                  top: '80px',
+                  right: '20px',
+                  background: 'rgba(59, 130, 246, 0.9)',
+                  color: 'white',
+                  padding: '8px 16px',
+                  borderRadius: '20px',
+                  fontSize: '12px',
+                  fontWeight: '500',
+                  zIndex: 1000,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  backdropFilter: 'blur(8px)',
+                  border: '1px solid rgba(255, 255, 255, 0.2)'
+                }}
+              >
+                <Target size={12} />
+                Focus Mode Active
+                <span style={{ opacity: 0.7, fontSize: '10px' }}>
+                  (↑↓ or j/k to navigate, Esc to exit)
+                </span>
+              </motion.div>
             )}
+
             
             <div className="content-wrapper" style={{ fontSize: `${fontSize}px` }}>
               {needsOcr && (
@@ -1388,48 +960,171 @@ const Reader = () => {
                   </div>
                 ) : canShowReflow ? (
                   <div className="reflow-content">
-                    {currentPageData.content_blocks && currentPageData.content_blocks
-                      .sort((a, b) => a.order - b.order)
-                      .map((block, index) => {
-                        // Calculate if this block should be highlighted in focus mode
-                        const totalBlocks = currentPageData.content_blocks.length;
-                        const blockProgress = index / totalBlocks;
-                        const isInFocus = focusMode && 
-                          blockProgress >= focusProgress - 0.1 && 
-                          blockProgress <= focusProgress + 0.1;
-                        
-                        // Render text blocks (paragraph, text, heading)
-                        if (block.type === 'paragraph' || block.type === 'text' || block.type === 'heading') {
-                          return (
-                    <motion.div
-                      key={`${block.page_number}-${block.order}`}
-                      className={`content-block ${block.type} ${isInFocus ? 'focus-highlighted' : ''}`}
-                      initial={{ opacity: 0, y: 10 }}
-                      animate={{ 
-                        opacity: focusMode ? (isInFocus ? 1 : 0.3) : 1, 
-                        y: 0,
-                        scale: isInFocus ? 1.02 : 1
-                      }}
-                      transition={{ duration: 0.3, delay: index * 0.05 }}
-                    >
-                      <p 
-                        className={`reflow-paragraph ${isInFocus ? 'focus-active' : ''}`}
-                        dangerouslySetInnerHTML={{
-                          __html: addTTSWordSpans(
-                            highlightSearchText(block.content, block.order, currentPage),
-                            block.order
-                          )
+                    {currentPageData.content_blocks && Array.isArray(currentPageData.content_blocks) && (() => {
+                      const textBlocks = (currentPageData.content_blocks || [])
+                        .filter((block) => isTextLikeBlock(block))
+                        .sort((a, b) => getBlockOrder(a) - getBlockOrder(b));
+                      
+                      return currentPageData.content_blocks
+                        .sort((a, b) => getBlockOrder(a) - getBlockOrder(b))
+                        .map((block, index) => {
+                          if (!block) return null;
+                          
+                          // Determine per-block focus state based on sentence index
+                          const textBlockIndex = textBlocks.findIndex(textBlock => getBlockOrder(textBlock) === getBlockOrder(block));
+                          const isTextBlock = textBlockIndex !== -1;
+                          const blockOrder = getBlockOrder(block);
+                          const blockFocusInfo = focusLineIndex.byOrder[blockOrder];
+                          const blockHasFocusedSentence = !!(focusMode && blockFocusInfo && focusedLineIndex >= blockFocusInfo.start && focusedLineIndex < (blockFocusInfo.start + blockFocusInfo.count));
+                          const isFocused = focusMode && isTextBlock && blockHasFocusedSentence;
+                          const shouldDim = focusMode && isTextBlock && !blockHasFocusedSentence;
+
+                          // Render text blocks (paragraph, text, heading, header, caption, formula)
+                          if (block.type === 'paragraph' || block.type === 'text' || block.type === 'heading' || 
+                              block.content_type === 'text' || block.content_type === 'header' || 
+                              block.content_type === 'caption' || block.content_type === 'formula') {
+                            return (
+                      <motion.div
+                        key={`${block.page_number}-${block.order}`}
+                        className={`content-block ${block.type} ${shouldDim ? 'focus-dimmed' : ''}`}
+                        initial={{ opacity: 0, y: 10 }}
+                        animate={{ 
+                          opacity: shouldDim ? focusSettings.dimIntensity : 1, 
+                          y: 0,
+                          scale: isFocused ? 1.02 : 1
                         }}
-                      />
-                      {block.metadata?.ocr && (
-                        <span className="ocr-badge" title={`OCR Confidence: ${(block.metadata.confidence || 0).toFixed(0)}%`}>
-                          OCR
-                        </span>
-                      )}
-                      {isInFocus && focusMode && (
-                        <div className="focus-highlight-glow"></div>
-                      )}
-                    </motion.div>
+                        transition={{ duration: 0.3, delay: focusMode ? 0 : index * 0.05 }}
+                        style={{
+                          // Do not blur the whole block if it contains the focused sentence
+                          filter: shouldDim ? `blur(${focusSettings.blurIntensity}px)` : 'none',
+                          transition: 'all 0.3s ease',
+                          transform: isFocused ? 'translateZ(0)' : 'none',
+                          position: 'relative',
+                          zIndex: isFocused ? 10 : 1
+                        }}
+                      >
+                        {/* Enhanced content rendering based on content type */}
+                        {block.content_type === 'formula' ? (
+                          <div className="formula-content">
+                            <code className="mathematical-formula">
+                              {block.content || block.text}
+                            </code>
+                          </div>
+                        ) : block.content_type === 'header' ? (
+                          <h2 className="document-header">
+                            {block.content || block.text}
+                          </h2>
+                        ) : block.content_type === 'caption' ? (
+                          <figcaption className="image-caption">
+                            {block.content || block.text}
+                          </figcaption>
+                        ) : (
+                          <>
+                            {focusMode ? (
+                              (() => {
+                                const plain = cleanHtmlToText(block.content || block.text || '');
+                                const sentences = splitIntoSentences(plain);
+                                const info = focusLineIndex.byOrder[getBlockOrder(block)] || { start: 0 };
+                                // Render each sentence as a separate focusable line
+                                return (
+                                  <div className={`content-text ${block.content_type || block.type}`}>
+                                    { (sentences.length > 0 ? sentences : [plain]).map((s, si) => {
+                                      const globalIndex = info.start + si;
+                                      const isSentenceFocused = focusMode && globalIndex === focusedLineIndex;
+                                      const sentenceDim = focusMode && globalIndex !== focusedLineIndex;
+                                      return (
+                                        <div
+                                          key={`s-${block.page_number}-${block.order}-${si}`}
+                                          className={`focus-sentence ${isSentenceFocused ? 'focus-active' : ''} ${sentenceDim ? 'focus-dimmed' : ''}`}
+                                          style={{
+                                            filter: sentenceDim ? `blur(${focusSettings.blurIntensity}px)` : 'none',
+                                            opacity: sentenceDim ? focusSettings.dimIntensity : 1,
+                                            transition: 'all 0.3s ease',
+                                            padding: '6px 0'
+                                          }}
+                                        >
+                                          {s}
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                );
+                              })()
+                            ) : (
+                              <div 
+                                className={`content-text ${block.content_type || block.type}`}
+                                dangerouslySetInnerHTML={{
+                                  __html: highlightSearchText(block.content || block.text, block.order || block.reading_order, currentPage)
+                                }}
+                              />
+                            )}
+                          </>
+                        )}
+                        
+                        {/* Content type and confidence badges */}
+                        <div className="content-badges">
+                          {block.metadata?.layout_enhanced && (
+                            <span className="layout-badge" title="Layout-aware extraction">
+                              Layout
+                            </span>
+                          )}
+                          
+                          {block.metadata?.pdf_confidence !== undefined && (
+                            <span className={`confidence-badge ${
+                              block.metadata.pdf_confidence > 0.8 ? 'high' :
+                              block.metadata.pdf_confidence > 0.6 ? 'medium' : 'low'
+                            }`} title={`Processing confidence: ${(block.metadata.pdf_confidence * 100).toFixed(0)}%`}>
+                              {block.metadata.pdf_confidence > 0.8 ? 'High' :
+                               block.metadata.pdf_confidence > 0.6 ? 'Med' : 'Low'}
+                            </span>
+                          )}
+                          
+                          {block.metadata?.grouped && (
+                            <span className="grouped-badge" title="Text grouped from multiple lines">
+                              Grouped
+                            </span>
+                          )}
+                          
+                          {block.metadata?.specialized_processing && (
+                            <span className="specialized-badge" title={`Processed with ${block.metadata.specialized_model}`}>
+                              {block.metadata.specialized_model}
+                            </span>
+                          )}
+                          
+                          {block.metadata?.ocr && (
+                            <span className="ocr-badge" title={`OCR Confidence: ${(block.metadata.confidence || 0).toFixed(0)}%`}>
+                              OCR
+                            </span>
+                          )}
+                          
+                          {(() => {
+                            const contentType = block.content_type || block.type;
+                            // Only show badges for special content types, not regular text
+                            const specialTypes = ['header', 'heading', 'caption', 'formula', 'image', 'diagram', 'chart', 'table'];
+                            
+                            if (specialTypes.includes(contentType)) {
+                              const typeLabels = {
+                                'header': 'Header',
+                                'heading': 'Header', 
+                                'caption': 'Caption',
+                                'formula': 'Formula',
+                                'image': 'Image',
+                                'diagram': 'Diagram', 
+                                'chart': 'Chart',
+                                'table': 'Table'
+                              };
+                              
+                              return (
+                                <span className={`type-badge ${contentType}`} 
+                                      title={`Content type: ${contentType}`}>
+                                  {typeLabels[contentType] || contentType.charAt(0).toUpperCase() + contentType.slice(1)}
+                                </span>
+                              );
+                            }
+                            return null;
+                          })()}
+                        </div>
+                      </motion.div>
                           );
                         }
                         
@@ -1438,12 +1133,12 @@ const Reader = () => {
                           return (
                             <motion.div
                               key={`${block.page_number}-${block.order}`}
-                              className={`content-block table ${isInFocus ? 'focus-highlighted' : ''}`}
+                              className="content-block table"
                               initial={{ opacity: 0, y: 10 }}
                               animate={{ 
-                                opacity: focusMode ? (isInFocus ? 1 : 0.3) : 1, 
+                                opacity: 1, 
                                 y: 0,
-                                scale: isInFocus ? 1.02 : 1
+                                scale: 1
                               }}
                               transition={{ duration: 0.3, delay: index * 0.05 }}
                             >
@@ -1462,27 +1157,73 @@ const Reader = () => {
                           );
                         }
                         
-                        // Render image blocks
+                        // Render image blocks with enhanced layout
                         if (block.type === 'image') {
+                          const isNonTextContent = block.metadata?.is_non_text;
+                          const contentType = block.metadata?.content_type || 'image';
+                          const associatedRegions = block.metadata?.associated_regions || [];
+                          
+                          // Find associated caption if any
+                          const associatedCaption = associatedRegions.length > 0 ? 
+                            currentPageData.content_blocks?.find(b => 
+                              associatedRegions.includes(b.order) && 
+                              (b.metadata?.content_type === 'caption' || b.type === 'caption')
+                            ) : null;
+                          
                           return (
                             <motion.div
                               key={`${block.page_number}-${block.order}`}
-                              className="content-block image"
+                              className={`content-block image ${contentType} ${shouldDim ? 'focus-dimmed' : ''}`}
                               initial={{ opacity: 0, scale: 0.95 }}
-                              animate={{ opacity: 1, scale: 1 }}
+                              animate={{ 
+                                opacity: shouldDim ? focusSettings.dimIntensity : 1, 
+                                scale: 1 
+                              }}
                               transition={{ duration: 0.3, delay: index * 0.05 }}
+                              style={{
+                                filter: shouldDim ? `blur(${focusSettings.blurIntensity}px)` : 'none',
+                                position: 'relative'
+                              }}
                             >
-                              <img 
-                                src={block.content} 
-                                alt={`Page ${block.page_number} content`}
-                                className="content-image"
-                              />
+                              {!isNonTextContent ? (
+                                <img 
+                                  src={block.content} 
+                                  alt={`Page ${block.page_number} content`}
+                                  className="content-image"
+                                />
+                              ) : (
+                                <div className={`placeholder-content ${contentType}`}>
+                                  <div className="placeholder-icon">
+                                    {contentType === 'diagram' && <Target size={32} />}
+                                    {contentType === 'chart' && <BarChart size={32} />} 
+                                    {contentType === 'table' && <Grid size={32} />}
+                                    {contentType === 'image' && <Image size={32} />}
+                                  </div>
+                                  <span className="placeholder-label">
+                                    {contentType.toUpperCase()}
+                                  </span>
+                                </div>
+                              )}
+                              
+                              {/* Content type badge */}
+                              <span className={`content-badge ${contentType}`} 
+                                    title={`${contentType} content (confidence: ${(block.metadata?.confidence || 0).toFixed(0)}%)`}>
+                                {contentType.charAt(0).toUpperCase() + contentType.slice(1)}
+                              </span>
+                              
+                              {/* Associated caption */}
+                              {associatedCaption && (
+                                <div className="associated-caption">
+                                  <small>{associatedCaption.content}</small>
+                                </div>
+                              )}
                             </motion.div>
                           );
                         }
                         
                         return null;
-                      })}
+                      });
+                    })()}
                   </div>
                 ) : null}
               </div>
@@ -1520,60 +1261,7 @@ const Reader = () => {
           </AnimatePresence>
         </div>
 
-        {/* Bottom TTS Bar */}
-        <div className="tts-bar">
-          <div className="tts-controls">
-            <button 
-              className="tts-button" 
-              onClick={handleTTSSkipBackward}
-              disabled={!ttsPlaying}
-              title="Skip to Previous Paragraph"
-            >
-              <SkipBack size={16} />
-            </button>
-            <button 
-              className={`tts-button ${ttsSupported ? 'primary' : 'disabled'}`}
-              onClick={handleTTSToggle}
-              disabled={!ttsSupported}
-              title={!ttsSupported ? 'Text-to-speech not supported in this browser' : (ttsPlaying ? 'Stop Reading' : 'Read Aloud')}
-            >
-              {ttsPlaying ? <Pause size={16} /> : <Play size={16} />}
-            </button>
-            <button 
-              className="tts-button" 
-              onClick={handleTTSSkipForward}
-              disabled={!ttsPlaying}
-              title="Skip to Next Paragraph"
-            >
-              <SkipForward size={16} />
-            </button>
-          </div>
-          
-          <div className="tts-info">
-            <Volume2 size={16} />
-            <span className="tts-text">
-              {!ttsSupported ? 'TTS not supported in this browser' : 
-               ttsPlaying ? `Reading paragraph ${(ttsParagraphIndex || 0) + 1}...` : 'Text-to-Speech ready'}
-            </span>
-          </div>
 
-          <div className="tts-actions">
-            <button 
-              className="toggle-button"
-              onClick={() => setRightDrawerOpen(!rightDrawerOpen)}
-              title="Toggle annotations"
-            >
-              <MessageSquare size={16} />
-            </button>
-            <button 
-              className="toggle-button"
-              onClick={() => setChatbotOpen(!chatbotOpen)}
-              title="AI Assistant"
-            >
-              <MessageCircle size={16} />
-            </button>
-          </div>
-        </div>
 
         {/* PDF Chatbot */}
         <PDFChatbot 
@@ -1584,7 +1272,7 @@ const Reader = () => {
         />
 
         {/* Floating Search */}
-        {floatingSearchOpen && (
+        {floatingSearchOpen && !chatbotOpen && (
           <motion.div 
             className="floating-search-overlay"
             initial={{ opacity: 0 }}
@@ -1953,14 +1641,16 @@ const Reader = () => {
           </motion.div>
         )}
 
-        {/* Floating Search Button */}
-        <button 
-          className="floating-search-button"
-          onClick={() => setFloatingSearchOpen(true)}
-          title="Search in document (Press /)"
-        >
-          <Search size={20} />
-        </button>
+        {/* Floating Search Button - hidden while chatbot open */}
+        {!chatbotOpen && (
+          <button 
+            className="floating-search-button"
+            onClick={() => setFloatingSearchOpen(true)}
+            title="Search in document (Press /)"
+          >
+            <Search size={20} />
+          </button>
+        )}
       </div>
     </div>
   );

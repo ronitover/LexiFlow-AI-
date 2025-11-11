@@ -15,7 +15,16 @@ from models import (
     PDFPage,
     ContentUpdateRequest,
     UserResponse,
-    MessageResponse
+    MessageResponse,
+    ChatRequest,
+    ChatResponse,
+    ChatMessage,
+    SummaryRequest,
+    SummaryResponse,
+    ChatInitRequest,
+    ChatInitResponse,
+    ChatSessionRequest,
+    ChatSessionResponse
 )
 from mongodb import get_mongodb
 from universal_document_processor import universal_processor
@@ -23,6 +32,7 @@ from async_processor import async_processor
 from error_handler import LexiFlowError, error_handler
 from performance_optimizer import performance_optimizer
 from auth import get_current_active_user
+from gemini_service import gemini_service
 import logging
 
 
@@ -95,7 +105,8 @@ async def upload_document(
             processed_at=datetime.utcnow(),
             metadata={
                 "original_filename": file.filename,
-                "content_type": file.content_type
+                "content_type": file.content_type,
+                "original_bytes": file_bytes.hex()  # Store original file for chatbot
             }
         )
         
@@ -203,13 +214,6 @@ async def upload_document_async(
             "filename": file.filename,
             "status": "queued"
         }
-        
-    except UnsupportedFormatError as e:
-        logger.error(f"Unsupported format: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Unsupported file format: {e.filename}. Supported formats: {', '.join(e.supported_formats)}"
-        )
     except Exception as e:
         logger.error(f"Failed to queue document: {str(e)}")
         raise HTTPException(
@@ -292,7 +296,8 @@ async def get_user_processing_tasks(
 @router.delete("/processing/{task_id}")
 async def cancel_processing_task(
     task_id: str,
-    current_user: UserResponse = Depends(get_current_active_user)
+    current_user: UserResponse = Depends(get_current_active_user),
+    db: Database = Depends(get_mongodb)
 ):
     """
     Cancel a processing task
@@ -321,11 +326,30 @@ async def cancel_processing_task(
         
         # Cancel the task
         cancelled = async_processor.cancel_task(task_id)
+
+        # Best-effort cleanup: remove any documents saved with this task id in metadata
+        # This should usually be none unless the client already saved the result.
+        try:
+            delete_result = db.documents.delete_many({
+                "user_id": current_user.id,
+                "metadata.processing_task_id": task_id
+            })
+            removed = delete_result.deleted_count
+        except Exception:
+            removed = 0
         
         if cancelled:
-            return {"message": "Task cancelled successfully", "task_id": task_id}
+            return {
+                "message": "Task cancelled successfully",
+                "task_id": task_id,
+                "removed_documents": int(removed)
+            }
         else:
-            return {"message": "Task cannot be cancelled (already completed or failed)", "task_id": task_id}
+            return {
+                "message": "Task cannot be cancelled (already completed or failed)",
+                "task_id": task_id,
+                "removed_documents": int(removed)
+            }
         
     except HTTPException:
         raise
@@ -404,7 +428,9 @@ async def get_processing_result(
             metadata={
                 "original_filename": task.filename,
                 "content_type": task.mime_type,
-                "processing_task_id": task_id
+                "processing_task_id": task_id,
+                # Store original file bytes to enable chatbot initialization later
+                "original_bytes": task.original_file_hex
             }
         )
         
@@ -789,5 +815,384 @@ async def delete_document(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to delete document: {str(e)}"
+        )
+
+
+@router.post("/chat", response_model=ChatResponse)
+async def chat_with_pdf(
+    chat_request: ChatRequest,
+    current_user: UserResponse = Depends(get_current_active_user),
+    db: Database = Depends(get_mongodb)
+):
+    """
+    Chat with a PDF document using Gemini AI
+    
+    Args:
+        chat_request: Chat request with document ID and message
+        current_user: Current authenticated user
+        db: MongoDB database
+        
+    Returns:
+        ChatResponse with AI response
+    """
+    try:
+        # Check if Gemini service is available
+        if not gemini_service.is_available():
+            return ChatResponse(
+                message=ChatMessage(
+                    id=str(datetime.utcnow().timestamp()),
+                    type="bot",
+                    content="I apologize, but the AI chat service is currently unavailable. Please try again later."
+                ),
+                success=False,
+                error_message="Gemini AI service not configured"
+            )
+        
+        # Validate ObjectId
+        if not ObjectId.is_valid(chat_request.document_id):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid document ID"
+            )
+        
+        # Get document
+        document = db.documents.find_one({
+            "_id": ObjectId(chat_request.document_id),
+            "user_id": current_user.id
+        })
+        
+        if not document:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Document not found"
+            )
+        
+        # Get original PDF bytes from file storage or reconstruct from pages
+        # For now, we'll use the document content for context
+        document_text = ""
+        for page in document.get('pages', []):
+            for block in page.get('content_blocks', []):
+                if block.get('type') in ['text', 'paragraph', 'heading']:
+                    document_text += block.get('content', '') + "\n"
+        
+        # Prepare chat history for context
+        chat_history = []
+        if chat_request.chat_history:
+            chat_history = [msg.model_dump() for msg in chat_request.chat_history]
+        
+        # For now, we'll create a simple context-based response
+        # In production, you'd want to store and use the original PDF bytes
+        
+        # Create enhanced prompt with document context
+        enhanced_prompt = f"""Document Title: {document.get('title', 'Untitled')}
+Document Content (excerpts):
+{document_text[:4000]}...
+
+User Question: {chat_request.message}
+
+Please answer the user's question based on the document content provided above."""
+        
+        # Generate response using Gemini (simplified for now without actual PDF upload)
+        try:
+            import os
+            response = gemini_service.client.models.generate_content(
+                model=os.getenv("GEMINI_MODEL", "gemini-1.5-flash"),
+                contents=enhanced_prompt
+            )
+            
+            if response and response.text:
+                ai_response = response.text.strip()
+            else:
+                ai_response = "I apologize, but I couldn't generate a response to your question. Please try rephrasing it."
+                
+        except Exception as e:
+            logger.error(f"Gemini API error: {e}")
+            ai_response = "I'm experiencing technical difficulties. Please try again in a moment."
+        
+        # Create response message
+        response_message = ChatMessage(
+            id=str(datetime.utcnow().timestamp()),
+            type="bot",
+            content=ai_response
+        )
+        
+        return ChatResponse(
+            message=response_message,
+            success=True
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to process chat request: {str(e)}")
+        return ChatResponse(
+            message=ChatMessage(
+                id=str(datetime.utcnow().timestamp()),
+                type="bot",
+                content="I apologize, but I encountered an error processing your request. Please try again."
+            ),
+            success=False,
+            error_message=str(e)
+        )
+
+
+@router.post("/summarize", response_model=SummaryResponse)
+async def summarize_document(
+    summary_request: SummaryRequest,
+    current_user: UserResponse = Depends(get_current_active_user),
+    db: Database = Depends(get_mongodb)
+):
+    """
+    Generate a summary of a PDF document using Gemini AI
+    
+    Args:
+        summary_request: Summary request with document ID
+        current_user: Current authenticated user
+        db: MongoDB database
+        
+    Returns:
+        SummaryResponse with document summary
+    """
+    try:
+        # Check if Gemini service is available
+        if not gemini_service.is_available():
+            return SummaryResponse(
+                document_id=summary_request.document_id,
+                summary="AI summarization service is currently unavailable.",
+                success=False,
+                error_message="Gemini AI service not configured"
+            )
+        
+        # Validate ObjectId
+        if not ObjectId.is_valid(summary_request.document_id):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid document ID"
+            )
+        
+        # Get document
+        document = db.documents.find_one({
+            "_id": ObjectId(summary_request.document_id),
+            "user_id": current_user.id
+        })
+        
+        if not document:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Document not found"
+            )
+        
+        # Extract document text content
+        document_text = ""
+        for page in document.get('pages', []):
+            for block in page.get('content_blocks', []):
+                if block.get('type') in ['text', 'paragraph', 'heading']:
+                    document_text += block.get('content', '') + "\n"
+        
+        # Create summarization prompt
+        summary_prompt = f"""Please provide a comprehensive summary of the following document:
+
+Title: {document.get('title', 'Untitled')}
+Total Pages: {document.get('total_pages', 0)}
+
+Document Content:
+{document_text}
+
+Please summarize the main topics, key points, and important conclusions in a clear and concise manner."""
+        
+        # Generate summary using Gemini
+        try:
+            import os
+            response = gemini_service.client.models.generate_content(
+                model=os.getenv("GEMINI_MODEL", "gemini-1.5-flash"),
+                contents=summary_prompt
+            )
+            
+            if response and response.text:
+                summary_text = response.text.strip()
+            else:
+                summary_text = "I apologize, but I couldn't generate a summary for this document."
+                
+        except Exception as e:
+            logger.error(f"Gemini API error during summarization: {e}")
+            summary_text = "I'm experiencing technical difficulties generating the summary. Please try again later."
+        
+        return SummaryResponse(
+            document_id=summary_request.document_id,
+            summary=summary_text,
+            success=True
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to summarize document: {str(e)}")
+        return SummaryResponse(
+            document_id=summary_request.document_id,
+            summary="An error occurred while generating the summary.",
+            success=False,
+            error_message=str(e)
+        )
+
+
+@router.post("/chat/init", response_model=ChatInitResponse)
+async def initialize_chat_session(
+    chat_init: ChatInitRequest,
+    current_user: UserResponse = Depends(get_current_active_user),
+    db: Database = Depends(get_mongodb)
+):
+    """
+    Initialize a chat session with PDF upload to Gemini
+    
+    Args:
+        chat_init: Chat initialization request with document ID
+        current_user: Current authenticated user
+        db: MongoDB database
+        
+    Returns:
+        ChatInitResponse with session ID and welcome message
+    """
+    try:
+        # Check if Gemini service is available
+        if not gemini_service.is_available():
+            return ChatInitResponse(
+                chat_session_id="",
+                success=False,
+                error_message="AI chat service is currently unavailable"
+            )
+        
+        # Validate ObjectId
+        if not ObjectId.is_valid(chat_init.document_id):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid document ID"
+            )
+        
+        # Get document with original bytes
+        document = db.documents.find_one({
+            "_id": ObjectId(chat_init.document_id),
+            "user_id": current_user.id
+        })
+        
+        if not document:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Document not found"
+            )
+        
+        # Get original PDF bytes
+        original_bytes_hex = document.get('metadata', {}).get('original_bytes')
+        if not original_bytes_hex:
+            return ChatInitResponse(
+                chat_session_id="",
+                success=False,
+                error_message="Original PDF data not available for this document"
+            )
+        
+        # Convert hex back to bytes
+        try:
+            pdf_bytes = bytes.fromhex(original_bytes_hex)
+        except ValueError:
+            return ChatInitResponse(
+                chat_session_id="",
+                success=False,
+                error_message="Invalid PDF data format"
+            )
+        
+        # Initialize chat session with Gemini
+        session_id, welcome_message = await gemini_service.initialize_chat_session(
+            chat_init.document_id,
+            pdf_bytes,
+            document['filename']
+        )
+        
+        if session_id:
+            return ChatInitResponse(
+                chat_session_id=session_id,
+                success=True,
+                welcome_message=welcome_message
+            )
+        else:
+            return ChatInitResponse(
+                chat_session_id="",
+                success=False,
+                error_message=welcome_message  # Error message in this case
+            )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to initialize chat session: {str(e)}")
+        return ChatInitResponse(
+            chat_session_id="",
+            success=False,
+            error_message=f"Failed to initialize chat: {str(e)}"
+        )
+
+
+@router.post("/chat/session", response_model=ChatSessionResponse)
+async def chat_with_session(
+    session_request: ChatSessionRequest,
+    current_user: UserResponse = Depends(get_current_active_user)
+):
+    """
+    Chat with PDF using an active session
+    
+    Args:
+        session_request: Chat session request with session ID and message
+        current_user: Current authenticated user
+        
+    Returns:
+        ChatSessionResponse with AI response
+    """
+    try:
+        # Check if Gemini service is available
+        if not gemini_service.is_available():
+            return ChatSessionResponse(
+                message=ChatMessage(
+                    id=str(datetime.utcnow().timestamp()),
+                    type="bot",
+                    content="AI chat service is currently unavailable."
+                ),
+                success=False,
+                error_message="Gemini AI service not configured"
+            )
+        
+        # Chat with the session
+        ai_response, message_id = await gemini_service.chat_with_session(
+            session_request.chat_session_id,
+            session_request.message
+        )
+        
+        if ai_response:
+            return ChatSessionResponse(
+                message=ChatMessage(
+                    id=message_id or str(datetime.utcnow().timestamp()),
+                    type="bot",
+                    content=ai_response
+                ),
+                success=True
+            )
+        else:
+            return ChatSessionResponse(
+                message=ChatMessage(
+                    id=str(datetime.utcnow().timestamp()),
+                    type="bot",
+                    content="I apologize, but I encountered an error processing your question."
+                ),
+                success=False,
+                error_message=message_id  # Error message in this case
+            )
+        
+    except Exception as e:
+        logger.error(f"Failed to process chat session: {str(e)}")
+        return ChatSessionResponse(
+            message=ChatMessage(
+                id=str(datetime.utcnow().timestamp()),
+                type="bot",
+                content="I apologize, but I encountered an error. Please try again."
+            ),
+            success=False,
+            error_message=str(e)
         )
 

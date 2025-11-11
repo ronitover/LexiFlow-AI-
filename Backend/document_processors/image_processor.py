@@ -145,11 +145,10 @@ class ImageProcessor(BaseDocumentProcessor):
             preprocessing_type = enhanced_ocr.auto_detect_preprocessing_type(image)
             logger.info(f"Using preprocessing type: {preprocessing_type} for image {filename}")
             
-            # Perform enhanced OCR
-            text_blocks, avg_confidence = enhanced_ocr.extract_text_with_confidence(
+            # Perform layout-aware OCR extraction
+            text_blocks, avg_confidence = enhanced_ocr.extract_layout_aware_content(
                 image=image,
-                preprocessing_type=preprocessing_type,
-                ocr_config='default'
+                preprocessing_type=preprocessing_type
             )
             
             content_blocks = []

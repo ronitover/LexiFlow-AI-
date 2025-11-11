@@ -43,6 +43,22 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
+# Import layout analyzer if available
+try:
+    from layout_analyzer import layout_analyzer, LayoutRegion, ContentType
+    LAYOUT_ANALYZER_AVAILABLE = True
+except ImportError:
+    LAYOUT_ANALYZER_AVAILABLE = False
+    logger.warning("Layout analyzer not available - falling back to simple OCR")
+
+# Import multi-modal OCR if available
+try:
+    from multimodal_ocr import multimodal_ocr, SpecializedModel
+    MULTIMODAL_OCR_AVAILABLE = True
+except ImportError:
+    MULTIMODAL_OCR_AVAILABLE = False
+    logger.warning("Multi-modal OCR not available - using basic OCR only")
+
 
 class EnhancedOCR:
     """Enhanced OCR system with preprocessing and language detection"""
@@ -261,6 +277,145 @@ class EnhancedOCR:
             logger.warning(f"Deskewing failed: {e}")
             return image
     
+    def extract_layout_aware_content(self, 
+                                   image: Image.Image, 
+                                   language: Optional[str] = None,
+                                   preprocessing_type: str = 'auto') -> Tuple[List[Dict[str, Any]], float]:
+        """
+        Extract content with intelligent layout analysis
+        
+        Args:
+            image: PIL Image object
+            language: Tesseract language code (auto-detected if None)
+            preprocessing_type: Type of preprocessing ('auto' for automatic detection)
+            
+        Returns:
+            Tuple of (enhanced content blocks with layout info, average confidence)
+        """
+        if not LAYOUT_ANALYZER_AVAILABLE:
+            # Fallback to regular extraction
+            return self.extract_text_with_confidence(image, language, preprocessing_type)
+        
+        try:
+            # First, get basic OCR results
+            ocr_results, avg_confidence = self.extract_text_with_confidence(
+                image, language, preprocessing_type
+            )
+            
+            if not ocr_results:
+                return [], 0.0
+            
+            # Perform layout analysis
+            layout_regions = layout_analyzer.analyze_layout(image, ocr_results)
+            
+            # Enhance OCR results with layout information and specialized processing
+            enhanced_blocks = []
+            
+            for region in sorted(layout_regions, key=lambda r: r.reading_order):
+                if region.content_type in [ContentType.TEXT, ContentType.HEADER, 
+                                         ContentType.CAPTION, ContentType.FORMULA]:
+                    
+                    # Use specialized OCR if available and content type warrants it
+                    if (MULTIMODAL_OCR_AVAILABLE and 
+                        region.content_type in [ContentType.FORMULA] and
+                        region.bbox[2] * region.bbox[3] > 100):  # Minimum size threshold
+                        
+                        # Extract region from image
+                        x, y, w, h = [int(coord) for coord in region.bbox]
+                        region_image = image.crop((x, y, x + w, y + h))
+                        
+                        # Process with specialized model
+                        specialized_result = multimodal_ocr.process_content(
+                            region_image, 
+                            region.content_type.value,
+                            region.metadata
+                        )
+                        
+                        enhanced_block = {
+                            'text': specialized_result.text,
+                            'bbox': {
+                                'x': region.bbox[0],
+                                'y': region.bbox[1], 
+                                'width': region.bbox[2],
+                                'height': region.bbox[3]
+                            },
+                            'confidence': specialized_result.confidence,
+                            'word_count': len(specialized_result.text.split()),
+                            'content_type': region.content_type.value,
+                            'reading_order': region.reading_order,
+                            'column': region.column,
+                            'metadata': {
+                                **(region.metadata or {}),
+                                'layout_enhanced': True,
+                                'specialized_model': specialized_result.model_used.value,
+                                'specialized_processing': True,
+                                'associated_regions': region.associated_regions or [],
+                                **(specialized_result.metadata or {})
+                            }
+                        }
+                    else:
+                        # Find corresponding OCR result
+                        ocr_match = self._find_matching_ocr_result(region, ocr_results)
+                        
+                        if ocr_match:
+                            enhanced_block = {
+                                'text': region.text or ocr_match['text'],
+                                'bbox': {
+                                    'x': region.bbox[0],
+                                    'y': region.bbox[1], 
+                                    'width': region.bbox[2],
+                                    'height': region.bbox[3]
+                                },
+                                'confidence': region.confidence,
+                                'word_count': len((region.text or ocr_match['text']).split()),
+                                'content_type': region.content_type.value,
+                                'reading_order': region.reading_order,
+                                'column': region.column,
+                                'metadata': {
+                                    **ocr_match.get('metadata', {}),
+                                    **(region.metadata or {}),
+                                    'layout_enhanced': True,
+                                    'associated_regions': region.associated_regions or []
+                                }
+                            }
+                        else:
+                            continue
+                    
+                    enhanced_blocks.append(enhanced_block)
+                        
+                elif region.content_type in [ContentType.IMAGE, ContentType.DIAGRAM, 
+                                           ContentType.CHART, ContentType.TABLE]:
+                    # Handle non-text content
+                    enhanced_block = {
+                        'text': f"[{region.content_type.value.upper()}]",
+                        'bbox': {
+                            'x': region.bbox[0],
+                            'y': region.bbox[1],
+                            'width': region.bbox[2], 
+                            'height': region.bbox[3]
+                        },
+                        'confidence': region.confidence,
+                        'word_count': 0,
+                        'content_type': region.content_type.value,
+                        'reading_order': region.reading_order,
+                        'column': region.column,
+                        'metadata': {
+                            **(region.metadata or {}),
+                            'layout_enhanced': True,
+                            'is_non_text': True,
+                            'associated_regions': region.associated_regions or []
+                        }
+                    }
+                    enhanced_blocks.append(enhanced_block)
+            
+            logger.info(f"Layout analysis enhanced {len(enhanced_blocks)} content blocks")
+            return enhanced_blocks, avg_confidence
+            
+        except Exception as e:
+            logger.error(f"Layout-aware extraction failed: {e}")
+            # Fallback to regular extraction
+            return self.extract_text_with_confidence(image, language, preprocessing_type)
+
     def extract_text_with_confidence(self, 
                                    image: Image.Image, 
                                    language: Optional[str] = None,
@@ -386,6 +541,59 @@ class EnhancedOCR:
         
         confidences.append(line_confidence)
     
+    def _find_matching_ocr_result(self, region: 'LayoutRegion', ocr_results: List[Dict]) -> Optional[Dict]:
+        """Find OCR result that best matches a layout region"""
+        if not region.text:
+            return None
+            
+        # Find exact text match
+        for result in ocr_results:
+            if result.get('text') == region.text:
+                return result
+        
+        # Find best overlap by bounding box
+        best_match = None
+        best_overlap = 0.0
+        
+        for result in ocr_results:
+            if not result.get('bbox'):
+                continue
+                
+            # Calculate IoU (Intersection over Union)
+            overlap = self._calculate_bbox_iou(region.bbox, 
+                                             (result['bbox']['x'], result['bbox']['y'], 
+                                              result['bbox']['width'], result['bbox']['height']))
+            
+            if overlap > best_overlap and overlap > 0.3:  # Minimum overlap threshold
+                best_overlap = overlap
+                best_match = result
+        
+        return best_match
+    
+    def _calculate_bbox_iou(self, bbox1: Tuple[float, float, float, float], 
+                           bbox2: Tuple[float, float, float, float]) -> float:
+        """Calculate Intersection over Union for two bounding boxes"""
+        x1, y1, w1, h1 = bbox1
+        x2, y2, w2, h2 = bbox2
+        
+        # Calculate intersection
+        x_left = max(x1, x2)
+        y_top = max(y1, y2)
+        x_right = min(x1 + w1, x2 + w2)
+        y_bottom = min(y1 + h1, y2 + h2)
+        
+        if x_right <= x_left or y_bottom <= y_top:
+            return 0.0
+        
+        intersection = (x_right - x_left) * (y_bottom - y_top)
+        
+        # Calculate union
+        area1 = w1 * h1
+        area2 = w2 * h2
+        union = area1 + area2 - intersection
+        
+        return intersection / union if union > 0 else 0.0
+
     def auto_detect_preprocessing_type(self, image: Image.Image) -> str:
         """
         Automatically detect the best preprocessing type for an image

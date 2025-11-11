@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { adminAPI } from '../services/adminAPI';
+import { adminAPI, openAdminWebSocket } from '../services/adminAPI';
 import { 
   Users, 
   Activity, 
@@ -133,6 +133,59 @@ const AdminDashboard = () => {
     };
   }, [refreshSystemHealth]);
 
+  // WebSocket live updates
+  useEffect(() => {
+    let wsLogs, wsStats, wsHealth, wsUsers;
+    try {
+      wsLogs = openAdminWebSocket('logs');
+      wsLogs.onmessage = (e) => {
+        try {
+          const msg = JSON.parse(e.data);
+          setLogs((prev) => {
+            const next = [{ id: Date.now(), ...msg, timestamp: new Date().toISOString() }, ...prev];
+            return next.slice(0, 200);
+          });
+        } catch (_) {}
+      };
+
+      wsStats = openAdminWebSocket('stats');
+      wsStats.onmessage = (e) => {
+        try {
+          const msg = JSON.parse(e.data);
+          if (msg.type === 'stats') {
+            setDocumentsStats((prev) => ({ ...prev, ...msg }));
+          }
+        } catch (_) {}
+      };
+
+      wsHealth = openAdminWebSocket('health');
+      wsHealth.onmessage = (e) => {
+        try {
+          const msg = JSON.parse(e.data);
+          if (msg.type === 'health') {
+            setSystemHealth({ api: msg.api, server: msg.server, mongodb: systemHealth.mongodb, sqlite: systemHealth.sqlite });
+            setLastUpdated(new Date());
+          }
+        } catch (_) {}
+      };
+
+      wsUsers = openAdminWebSocket('users');
+      wsUsers.onmessage = () => {
+        adminAPI.getUsers().then((res) => {
+          const usersData = Array.isArray(res) ? res : res.users || [];
+          setUsers(usersData);
+          setLastUpdated(new Date());
+        }).catch(() => {});
+      };
+    } catch (_) {}
+    return () => {
+      try { wsLogs && wsLogs.close(); } catch(_) {}
+      try { wsStats && wsStats.close(); } catch(_) {}
+      try { wsHealth && wsHealth.close(); } catch(_) {}
+      try { wsUsers && wsUsers.close(); } catch(_) {}
+    };
+  }, []);
+
   const handleLogout = () => {
     localStorage.removeItem('isAdmin');
     localStorage.removeItem('adminEmail');
@@ -249,17 +302,17 @@ const AdminDashboard = () => {
           <table className="w-full">
             <thead className="bg-slate-50 border-b border-slate-200">
               <tr>
-                {['ID', 'Email', 'Role', 'Created', 'Last Login'].map((header, index) => {
-                  const field = ['id', 'email', 'role', 'created_at', 'last_login'][index];
+                {['ID', 'Email', 'Role', 'Created', 'Last Login', 'Actions'].map((header, index) => {
+                  const field = ['id', 'email', 'role', 'created_at', 'last_login', 'actions'][index];
                   return (
                     <th
                       key={header}
                       className="px-6 py-4 text-left text-sm font-semibold text-slate-700 cursor-pointer hover:bg-slate-100"
-                      onClick={() => sortUsers(field)}
+                      onClick={() => field !== 'actions' && sortUsers(field)}
                     >
                       <div className="flex items-center space-x-1">
                         <span>{header}</span>
-                        {sortField === field && (
+                        {field !== 'actions' && sortField === field && (
                           <span className="text-blue-600">
                             {sortDirection === 'asc' ? '↑' : '↓'}
                           </span>
@@ -284,6 +337,22 @@ const AdminDashboard = () => {
                   </td>
                   <td className="px-6 py-4 text-sm text-slate-600">{user.created_at}</td>
                   <td className="px-6 py-4 text-sm text-slate-600">{user.last_login}</td>
+                  <td className="px-6 py-4 text-sm text-slate-600">
+                    <div className="flex items-center space-x-2">
+                      <button
+                        onClick={async () => { try { await adminAPI.banUser(user.id); } catch (e) { setError(e.message); } }}
+                        className="px-2 py-1 text-xs bg-yellow-100 text-yellow-800 rounded hover:bg-yellow-200"
+                      >Ban</button>
+                      <button
+                        onClick={async () => { try { await adminAPI.unbanUser(user.id); } catch (e) { setError(e.message); } }}
+                        className="px-2 py-1 text-xs bg-green-100 text-green-800 rounded hover:bg-green-200"
+                      >Unban</button>
+                      <button
+                        onClick={async () => { if (window.confirm('Permanently delete this user?')) { try { await adminAPI.hardDeleteUser(user.id); } catch (e) { setError(e.message); } } }}
+                        className="px-2 py-1 text-xs bg-red-100 text-red-800 rounded hover:bg-red-200"
+                      >Delete</button>
+                    </div>
+                  </td>
                 </tr>
               ))}
             </tbody>

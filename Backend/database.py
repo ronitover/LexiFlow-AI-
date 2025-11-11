@@ -7,7 +7,8 @@ from typing import Generator
 import os
 
 
-DATABASE_PATH = "lexiflow.db"
+# Use absolute path to ensure database is found regardless of working directory
+DATABASE_PATH = os.path.join(os.path.dirname(__file__), "lexiflow.db")
 
 
 def init_database():
